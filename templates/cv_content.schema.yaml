@@ -1,0 +1,15 @@
+header: {name: string, headline: string, address_line: string, phone: string, email: string, links: [string], work_permit: string}
+profile: string
+experience: [{employer: string, role: string, dates: string, location: string, bullets: [string]}]
+education: [{institution: string, degree: string, dates: string, location: string}]
+competencies: [{name: string, details: string}]
+projects: [{name: string, description: string}]
+publications: []
+languages: [string]
+career_breaks: []
+interests: []
+basic_knowledge: []
+photo: false
+# Optional (Setup for anyone, 2026-12-11): keep what the person's CV has. headline: the line under the name, as the
+# CV writes it; work_permit: the work-permit line, only when the person's CV states it; location: "Stadt, Land" of a
+# station as the CV shows it; photo: the photo file next to this YAML when the person's CV has a photo (false: none).

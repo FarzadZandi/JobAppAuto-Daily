@@ -1,0 +1,63 @@
+# CV selection for one family (fictional example person, the same as in lebenslauf_daten.example.yaml).
+# Copy to Job App Docs/lebenslauf_auswahl/B01.yaml (one file per family: B01.yaml, B02.yaml, ...).
+# The app builds each job's CV from lebenslauf_daten.yaml, the profile and this file (cv_from_data, on by default),
+# adapts it to the ad with your confirmed facts only (cv_tailoring) and checks the CV text first (nachweise.yaml).
+# A family without this file keeps its family DOCX as it is.
+# tools/cv_selection.py writes this file from the family CV of guide stage 6 and checks that the CV built from data
+# is the same CV, line for line.
+#   profile        the family profile text
+#   stations       the work stations (ids of lebenslauf_daten.yaml) in CV order, with the bullets for this family;
+#                  without bullets the station's description is used; dates only when written differently;
+#                  location ("Stadt, Land") when the person's CV shows the place of the station
+#   education      education ids in CV order (all when left out); degree and dates only when written differently;
+#                  location as for stations
+#   competencies   the competence lines in their order, tools inline
+#   languages      languages in CV order (all of lebenslauf_daten.yaml when left out); levels come from there
+#   basic_knowledge  the Grundkenntnisse line: tier2_skills only
+#   header         only what differs from the profile (name, address_line, phone, email, links), and the
+#                  person's own header lines: headline (the line under the name) and work_permit, when their CV has them
+#   photo          the photo file in this folder (tools/cv_selection.py copies it from the family DOCX); false: none
+family: B01
+profile: Analyst mit Erfahrung in der Aufbereitung von Vertriebsdaten, wiederkehrenden Berichten und der Abstimmung
+  von Kennzahlen. Verbindet SQL und Python mit sorgfältigen Qualitätsprüfungen und einer verständlichen Darstellung
+  für Fachbereiche.
+stations:
+- id: beispiel-analyst
+  bullets:
+  - Prüft monatlich die Vertriebsdaten von 12 Produktgruppen mit SQL und Python.
+  - Baut wiederkehrende Berichte für den Vertrieb in Tableau auf.
+  - Stimmt Kennzahlen für die Vertriebsberichte mit dem Controlling ab.
+- id: muster-werkstudent
+  bullets:
+  - Bereinigte strukturierte Datensätze mit pandas und dokumentierte die Qualitätsprüfungen.
+  - Verkürzte die Bearbeitungszeit der monatlichen Auswertung für das Produktmanagement um rund 20 %.
+- id: logistik-praktikum
+  bullets:
+  - Arbeitete an Dashboards zur Auslastung von 3 Lagerstandorten mit.
+- id: uni-hilfskraft
+  bullets:
+  - Bereitete Übungsdaten vor und betreute Tutorien in Statistik für 25 Studierende pro Semester.
+- id: handel-erp
+  bullets:
+  - Betreute rund 150 Anwender im ERP-System und pflegte Stammdaten für den Einkauf.
+education:
+- master-data-science
+- bachelor-informatik
+- abitur
+competencies:
+- name: Datenanalyse
+  details: Python (pandas, scikit-learn), SQL, Statistik
+- name: Berichte und Visualisierung
+  details: Tableau, Excel, Datenvisualisierung
+- name: Werkzeuge
+  details: Git
+projects:
+- name: Masterarbeit zur Nachfrageprognose
+  description: Nachfrageprognose mit Zeitreihenmodellen in Python und scikit-learn.
+publications: []
+career_breaks: []
+interests: []
+basic_knowledge:
+- SAP
+- Power BI
+photo: false

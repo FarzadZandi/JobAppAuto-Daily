@@ -1,0 +1,33 @@
+workspace/
+Job App Docs/
+Bewerbungen/
+out/
+cache/
+*.sqlite*
+/config.yaml
+/keywords.json
+/keywords_*.json
+*.log
+/companies.yaml
+/urls.txt
+_to_delete/
+.DS_Store
+.pytest_cache/
+*.egg-info/
+__pycache__/
+extension/data/
+Command.txt
+imports/*.csv
+!imports/indeed_jobs.example.csv
+imports/links.txt
+imports/links_done.txt
+imports/manual_pending.json
+*.zip
+archive/
+/.sync/
+
+# The person's own lists and notes (Track B): never in a repository
+Today.md
+Profile questions.md
+Open points.md
+Report for HQ - *.md

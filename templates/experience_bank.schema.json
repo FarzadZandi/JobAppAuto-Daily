@@ -1,0 +1,123 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "title": "Experience bank (Job App Docs/erfahrungen.yaml), guide stage 5b",
+ "description": "Stories told from confirmed ledger entries only. Checked by tools/check_erfahrungen.py and jobfilter/storybank.py: every sentence traces to its entries (numbers, tools, employer, words) and passes the evidence checker.",
+ "type": "object",
+ "required": [
+  "experiences"
+ ],
+ "additionalProperties": false,
+ "$defs": {
+  "sentence": {
+   "type": "object",
+   "required": [
+    "text",
+    "entries"
+   ],
+   "additionalProperties": false,
+   "properties": {
+    "text": {
+     "type": "string",
+     "description": "one sentence in formal German; [FEHLT: ...] marks a part that still needs the person"
+    },
+    "entries": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "the ledger ids (nachweise.yaml) the sentence retells: confirmed T1 entries of the experience"
+    }
+   }
+  }
+ },
+ "properties": {
+  "experiences": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "required": [
+     "id",
+     "station",
+     "entries",
+     "star"
+    ],
+    "additionalProperties": false,
+    "properties": {
+     "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$"
+     },
+     "title": {
+      "type": "string",
+      "description": "short name for the person and the app; never printed"
+     },
+     "station": {
+      "type": "string",
+      "description": "id of the work or education entry in lebenslauf_daten.yaml"
+     },
+     "entries": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "minItems": 1,
+      "description": "every ledger id the experience retells"
+     },
+     "star": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "first person (ich), 40 to 90 words together: a letter's proof paragraph",
+      "properties": {
+       "situation": {
+        "type": "array",
+        "items": {
+         "$ref": "#/$defs/sentence"
+        }
+       },
+       "task": {
+        "type": "array",
+        "items": {
+         "$ref": "#/$defs/sentence"
+        }
+       },
+       "action": {
+        "type": "array",
+        "items": {
+         "$ref": "#/$defs/sentence"
+        }
+       },
+       "result": {
+        "type": "array",
+        "items": {
+         "$ref": "#/$defs/sentence"
+        }
+       }
+      }
+     },
+     "bullets": {
+      "type": "array",
+      "items": {
+       "$ref": "#/$defs/sentence"
+      },
+      "maxItems": 3,
+      "description": "CV lines: verb first, no 'ich', at most 180 characters"
+     },
+     "answer_50": {
+      "type": "array",
+      "items": {
+       "$ref": "#/$defs/sentence"
+      },
+      "description": "form answer of 20 to 50 words, first person"
+     },
+     "answer_150": {
+      "type": "array",
+      "items": {
+       "$ref": "#/$defs/sentence"
+      },
+      "description": "STAR form answer of 40 to 150 words, first person"
+     }
+    }
+   }
+  }
+ }
+}

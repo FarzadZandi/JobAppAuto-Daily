@@ -1,0 +1,22 @@
+# CV selection, written by tools/cv_selection.py from the family CV. Format and rules: lebenslauf_auswahl.example.yaml.
+family: B01
+profile: Analytischer Berufseinsteiger mit Erfahrung in Datenqualität, Berichterstattung und Prozessanalyse. Bereitet
+  Informationen strukturiert auf und stimmt Ergebnisse verständlich mit Fachbereichen ab.
+header:
+  phone: +49 000 000000
+stations:
+- id: beispiel-werkstudent
+education:
+- master-beispiel
+competencies:
+- name: Analyse
+  details: Python, SQL, Excel
+projects:
+- name: Nachfrageanalyse
+  description: Strukturierte Auswertung synthetischer Daten.
+publications: []
+career_breaks: []
+interests: []
+basic_knowledge:
+- Power BI
+photo: false

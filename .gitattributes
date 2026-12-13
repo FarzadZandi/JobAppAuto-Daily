@@ -1,0 +1,11 @@
+# Windows start files keep Windows line endings in every copy: a git clone on any system, a GitHub ZIP download,
+# a copy through OneDrive. cmd.exe cannot always find a label such as :find_python in a file with Unix line endings.
+*.bat -text
+*.cmd -text
+# Mac and Linux scripts keep Unix line endings, or bash stops at the first line.
+*.command text eol=lf
+*.sh text eol=lf
+
+# Generated snapshots must match the bytes written by the tools on every OS.
+VERSION.json text eol=lf
+docs/benchmarks/*.json text eol=lf

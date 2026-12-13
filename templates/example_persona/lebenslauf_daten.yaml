@@ -1,0 +1,32 @@
+# CV data of the fictional benchmark persona (cv.yaml, ledger.json), for the CV Tailoring benchmark
+# (tools/bench/cv_coverage.py). Same format as lebenslauf_daten.example.yaml.
+work:
+  - id: "beispiel-werkstudent"
+    title: "Werkstudent Analyse"
+    employer: "Beispiel GmbH"
+    city: "Stuttgart"
+    country: "Deutschland"
+    start: "01/2024"
+    end: "06/2025"
+    current: no
+    description:
+      - "Prüfte synthetische Datensätze und dokumentierte Ergebnisse."
+      - "Erstellte wiederholbare Berichte."
+education:
+  - id: "master-beispiel"
+    degree: "M.Sc."
+    field: "Beispielstudiengang"
+    school: "Beispieluniversität"
+    city: "Stuttgart"
+    country: "Deutschland"
+    start: "10/2022"
+    end: "09/2025"
+skills:
+  - "Python"
+  - "SQL"
+  - "Excel"
+languages:
+  - language: "Deutsch"
+    level: "C1"
+  - language: "Englisch"
+    level: "C1"

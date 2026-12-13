@@ -1,0 +1,145 @@
+# Evidence ledger for the app (Nachweise). Fictional example person, the same as in lebenslauf_daten.example.yaml.
+# Copy to Job App Docs/nachweise.yaml (private). Guide stage 11 writes it from the confirmed ledger of stage 2
+# (python tools/build_nachweise.py). Every letter sentence, form answer, proof paragraph and CV line the app writes
+# is checked against these facts, lebenslauf_daten.yaml, the profile and the answer bank; without this file the app
+# runs the old checks only.
+# One entry per fact:
+#   id         short unique name (N01, N02, ...)
+#   station    id of a work or education entry in lebenslauf_daten.yaml; empty for facts without a station
+#              (certificates, courses)
+#   statement  the fact in formal German, as it may be used
+#   tools      tools the fact shows
+#   tier       T1 applied and shown in use; T2 basic knowledge only (every T2 tool must be in tier2_skills of
+#              the answer bank); U unclear (never printed, shown to the person for confirmation)
+#   numbers    every number of the statement with its provenance:
+#                verifiable      a document shows it, or the person can defend it in an interview
+#                from-cv         from a CV version the person wrote
+#                estimate        the person's estimate: printed only as an estimate (rund, etwa, circa)
+#                cannot-confirm  nobody can check it: never printed
+#              unit: what the number counts ("Produktgruppen", "%"); a number counts only next to its unit
+#   source     document and place, or "Auskunft der Person, <Datum>"
+#   confirmed  date the person confirmed the entry (YYYY-MM-DD); empty = not confirmed, never printed
+# Details of guide stage 5b (tools/detail_agent.py) are entries like any other; their id is the experience's id,
+# a hyphen and the facet: N04-situation, N04-task, N04-action, N04-result, N04-number, N04-tool, N04-time
+# (N04-result-2 for a second one). Situation, task and time give a story's context and are never CV bullets.
+entries:
+  - id: N01
+    station: beispiel-analyst
+    statement: "Prüft monatlich die Vertriebsdaten von 12 Produktgruppen mit SQL und Python."
+    tools: [SQL, Python]
+    tier: T1
+    numbers:
+      - {value: "12", unit: "Produktgruppen", provenance: verifiable}
+    source: "Zwischenzeugnis Beispiel GmbH, Absatz 2"
+    confirmed: "2026-11-20"
+  - id: N02
+    station: beispiel-analyst
+    statement: "Baut wiederkehrende Berichte für den Vertrieb in Tableau auf."
+    tools: [Tableau]
+    tier: T1
+    source: "Zwischenzeugnis Beispiel GmbH, Absatz 2"
+    confirmed: "2026-11-20"
+  - id: N03
+    station: beispiel-analyst
+    statement: "Stimmt Kennzahlen für die Vertriebsberichte mit dem Controlling ab."
+    tier: T1
+    source: "Zwischenzeugnis Beispiel GmbH, Absatz 3"
+    confirmed: "2026-11-20"
+  - id: N04
+    station: beispiel-analyst
+    statement: "Automatisierte den Export der Monatsberichte mit Python und spart damit etwa 4 Stunden pro Woche."
+    tools: [Python]
+    tier: T1
+    numbers:
+      - {value: "4", unit: "Stunden", provenance: estimate}
+    source: "Auskunft der Person, 2026-11-18"
+    confirmed: ""
+  - id: N05
+    station: muster-werkstudent
+    statement: "Bereinigte strukturierte Datensätze mit pandas und dokumentierte die Qualitätsprüfungen."
+    tools: [Python, pandas]
+    tier: T1
+    source: "Arbeitszeugnis Muster AG"
+    confirmed: "2026-11-20"
+  - id: N06
+    station: muster-werkstudent
+    statement: "Verkürzte die Bearbeitungszeit der monatlichen Auswertung für das Produktmanagement um rund 20 %."
+    tier: T1
+    numbers:
+      - {value: "20", unit: "%", provenance: estimate}
+    source: "Auskunft der Person, 2026-11-20"
+    confirmed: "2026-11-20"
+  - id: N07
+    station: logistik-praktikum
+    statement: "Arbeitete an Dashboards zur Auslastung von 3 Lagerstandorten mit."
+    tools: [Tableau]
+    tier: T1
+    numbers:
+      - {value: "3", unit: "Lagerstandorte", provenance: from-cv}
+    source: "Praktikumszeugnis Beispiel Logistik GmbH"
+    confirmed: "2026-11-20"
+  - id: N08
+    station: uni-hilfskraft
+    statement: "Bereitete Übungsdaten vor und betreute Tutorien in Statistik für 25 Studierende pro Semester."
+    tier: T1
+    numbers:
+      - {value: "25", unit: "Studierende", provenance: verifiable}
+    source: "Arbeitsbescheinigung Beispieluniversität"
+    confirmed: "2026-11-20"
+  - id: N09
+    station: handel-erp
+    statement: "Betreute rund 150 Anwender im ERP-System und pflegte Stammdaten für den Einkauf."
+    tools: [Excel]
+    tier: T1
+    numbers:
+      - {value: "150", unit: "Anwender", provenance: estimate}
+    source: "Arbeitszeugnis Beispiel Handels GmbH"
+    confirmed: "2026-11-20"
+  - id: N10
+    station: handel-erp
+    statement: "Senkte die Fehlerquote in den Stammdaten um 15 %."
+    tier: T1
+    numbers:
+      - {value: "15", unit: "%", provenance: cannot-confirm}
+    source: "Auskunft der Person, 2026-11-20"
+    confirmed: "2026-11-20"
+  - id: N11
+    station: master-data-science
+    statement: "Masterarbeit zur Nachfrageprognose mit Zeitreihenmodellen in Python und scikit-learn."
+    tools: [Python, scikit-learn]
+    tier: T1
+    source: "Masterzeugnis und Masterarbeit"
+    confirmed: "2026-11-20"
+  - id: N12
+    station: ""
+    statement: "Zertifikat Datenanalyse mit Python der Beispiel-Akademie (2024)."
+    tools: [Python]
+    tier: T1
+    source: "Zertifikat der Beispiel-Akademie"
+    confirmed: "2026-11-20"
+  - id: N13
+    station: ""
+    statement: "Grundkenntnisse in SAP S/4HANA aus einem Online-Kurs (2024)."
+    tools: [SAP]
+    tier: T2
+    source: "Teilnahmebescheinigung Online-Kurs"
+    confirmed: "2026-11-20"
+  - id: N14
+    station: ""
+    statement: "Grundkenntnisse in Power BI aus einer Schulung."
+    tools: [Power BI]
+    tier: T2
+    source: "Schulungsnachweis"
+    confirmed: "2026-11-20"
+  - id: N15
+    station: muster-werkstudent
+    statement: "Arbeitete an einem Prognosemodell für den Absatz mit; der eigene Anteil ist unklar."
+    tier: U
+    source: "Lebenslauf 2024, nicht belegt"
+    confirmed: ""
+  - id: N16
+    station: ""
+    statement: "Goethe-Zertifikat B2 (2022)."
+    tier: T1
+    source: "Goethe-Zertifikat"
+    confirmed: "2026-11-20"

@@ -1,0 +1,274 @@
+# Copy this file to config.yaml and replace the contact address before running.
+contact_email: "replace-with-your-email@example.com"
+keywords_path: "keywords.json"
+cache_dir: "cache"
+# Keep false to avoid writing downloaded job pages to disk.
+cache_enabled: false
+database_path: "seen.sqlite"
+output_dir: "out"
+
+# Arbeitsagentur searches: one public search URL per line in urls.txt (guide stage 11, step 5 writes one per CV
+# version). Prepare reads them; false leaves them out.
+urls_enabled: true
+urls_path: "urls.txt"
+
+# Company career pages use public Greenhouse, Lever, Ashby, and
+# SmartRecruiters job-board APIs. Enable after reviewing companies.yaml.
+companies_enabled: false
+companies_path: "companies.yaml"
+
+# Indeed must come from an authorized official search/API export. Direct
+# scraping and automated Indeed Apply are intentionally not implemented.
+indeed_import_enabled: false
+indeed_import_path: "imports/indeed_jobs.csv"
+indeed_default_employment_type: "Vollzeit"
+
+# Job formats the application queue takes: vollzeit, teilzeit, werkstudent, praktikum,
+# hilfskraft, trainee (also Volontariat), ausbildung (also Azubi and duales Studium); stage 11
+# of the guide writes them from the intake. Full-time jobs
+# come from application_workbook, every other format from jobs_other.xlsx next to it.
+job_documents_dir: "Job App Docs"
+application_workbook: "out/jobs_vollzeit.xlsx"
+application_formats: ["vollzeit"]
+application_output_dir: "out/applications"
+application_limit: 20
+application_max_age_days: 21
+# Set this explicitly: enrolled, graduating, exams_done, graduated, or professional.
+applicant_status: "needs_confirmation"
+graduation_date: ""
+# Ordinary attachments. A single deduplicated PDF bundle is recommended.
+application_attachment_allowlist: []
+# Restricted files are never part of generic or combined uploads. They are used
+# only for fields explicitly asking for passport, visa or residence/work-authorisation evidence.
+application_residence_attachment_names: []
+enrolment_attachment_names: []
+# Attachments by category from the attachment index (guide stage 1 writes Job App Docs/anlagen.yaml with
+# python3 tools/attachments.py): true = each category (Zeugnisse und Zertifikate, Arbeitszeugnisse, Weitere Unterlagen)
+# goes into its own form field, or all in one PDF (education first) when a form has one field; ID and residence
+# documents only into a field that explicitly asks for them, after your yes for that document in setup. Only
+# documents you confirmed are sent; the two lists above are then not used. On by default; false = the two lists
+# above instead (the way back if a form goes wrong).
+attachment_index: true
+attachment_index_path: "Job App Docs/anlagen.yaml"
+
+# GitHub projects for the CV "Projekte" section. The public GitHub REST API is
+# free and needs no key or token (60 requests per hour without sign-in; one sync
+# uses one request per 100 repositories). Only public, non-fork repositories are read.
+# Each package's CV copy gets the most relevant projects from the catalog;
+# the source CVs in job_documents_dir are never changed.
+github_projects_enabled: false
+github_user: ""
+github_catalog_path: "Job App Docs/github_projekte.yaml"
+github_cache_path: "cache/github_repos.json"
+# prepare-applications re-syncs when the cached list is older than this.
+# 0 = never contact GitHub automatically; the catalog is used as written.
+github_sync_max_age_days: 7
+# Form filler (browser extension in extension/). Both stay local; no API, no account.
+applicant_profile_path: "Job App Docs/bewerberprofil.yaml"
+# Private recurring answers. Start from answers.example.yaml; the app also creates it from CV tool names.
+answer_bank_path: "Job App Docs/antworten.yaml"
+# Work stations, education, skills and languages for form entries (guide stage 6 writes it).
+cv_data_path: "Job App Docs/lebenslauf_daten.yaml"
+# Evidence ledger: one entry per fact about you (guide stage 11 writes it). When it exists, every letter, form
+# answer and proof paragraph is checked against it; without it the old checks run alone.
+evidence_path: "Job App Docs/nachweise.yaml"
+# Build each job's CV from lebenslauf_daten.yaml and one selection file per family (B01.yaml ...) in
+# cv_selection_dir instead of copying the family CV (guide stage 6 writes them with tools/cv_selection.py).
+# A family without a selection file keeps its family CV as it is. false = always the family CV files.
+cv_from_data: true
+cv_selection_dir: "Job App Docs/lebenslauf_auswahl"
+# With cv_from_data: adapt each job's CV to its ad from your own data (bullets, their order, skills, the
+# profile), only with confirmed facts of nachweise.yaml; every change is listed in the app and can be undone.
+cv_tailoring: true
+# After "Ich bewerbe mich": one Claude Haiku request rewords CV lines to the ad's words where the line already
+# shows the fact; every line is checked again, otherwise your wording stays. false = no request for the CV.
+cv_rephrase: true
+# Experience bank (guide stage 5b): short stories, CV lines and form answers told only from confirmed facts of
+# nachweise.yaml, every sentence with the entries it retells. Check it with python tools/check_erfahrungen.py.
+experience_bank_path: "Job App Docs/erfahrungen.yaml"
+# true = letters take their two proof paragraphs from the experience bank, picked per job by the ad (what the CV
+# does not show yet comes first), and form questions about your experience are answered from it without Claude.
+# false = the two fixed paragraphs per family of anschreiben_bausteine.yaml, as before. Off in the code; guide
+# stage 11 sets true once your bank prints OK with tools/check_erfahrungen.py.
+experience_bank: false
+# Stored paragraphs (anschreiben_bausteine.yaml) that the fact check questions: false (default) = they stay usable
+# in letters and the doctor and the keyword window show each with its sentence and fact; true = such a paragraph must
+# be fixed before the setup can finish and is never used in a letter (strict).
+strict_paragraph_bank: false
+# Tracker and Answers (both off by default, guide stage 12). tracker_texts: the tracker keeps the full job ad, CV and
+# letter text of every sent application in a sheet "Texte". answer_review: what you typed in a form and Claude's
+# answers are listed in the app after you send the application, to save, edit or drop.
+tracker_texts: false
+answer_review: false
+# ATS Match (on in every new setup since 2026-12-12). The keywords of each job ad are found on your computer (no
+# tokens), matched to your confirmed facts and used by Claude, after "Ich bewerbe mich", to write the CV's skills and
+# task bullets and the letter. The app shows per job how many of the ad's keywords the CV and the letter carry and
+# which keywords no confirmed fact of yours backs (you can add a fact there). false = the rule-based tailoring only.
+ats_match: true
+# Order of the queue. chance (new setups): Prepare scores every job with your chance of being invited (0 to 100, on
+# your computer, no tokens: must-haves your facts back, years, languages, degree and relevance) and packages the best
+# ones; the queue and "Apply next" follow that score (manual jobs first). Long shots stay, at the end. The score is
+# shown to you only, never to an employer. lists = the order of the Excel lists (a config.yaml without this line
+# keeps lists).
+queue_order: chance
+# Your own weights for the chance (empty = the defaults of jobfilter/chance.py), for example
+# chance_weights: {weights: {must: 0.55, experience: 0.2, language: 0.1, degree: 0.05, closeness: 0.1}}
+chance_weights: {}
+# Your level for the chance (optional): entry, professional, senior or lead. Empty = your answer in the setup, else
+# the working years outside studies in lebenslauf_daten.yaml (under 2 entry, 2 to 5 professional, more senior).
+seniority: ""
+# Fill repeating work-experience and education entries, skills, languages, date pickers and search
+# dropdowns from cv_data_path, with adapters for Workday, Personio, softgarden, JOIN and SuccessFactors.
+# false = the standard filler only (the way back if a form goes wrong).
+extended_form_filling: true
+# Form agent: fields the rules do not recognise are mapped once per form by Claude Haiku (after "Ich bewerbe mich",
+# only names of your data, never values), then the stored mapping fills the same form without tokens; knock-out
+# questions (work permit, salary, degree, years, notice period, relocation) wait for you in the panel. Needs
+# extended_form_filling. Check every field it filled ("form agent" in the panel). false = the rules alone.
+form_agent: true
+# Optional neutral filename stem; empty derives it from profile first_name and last_name.
+applicant_file_stem: ""
+autofill_extension_dir: "extension"
+# Application archive: Bewerbungs_Tracker.xlsx with the CV and letter text, plus the documents that were sent.
+application_archive_dir: "Bewerbungen"
+# Opening and fit paragraph of each cover letter: "claude" = your own Claude plan through the Claude Code
+# command line; "openai" = Responses API with OPENAI_API_KEY from the environment only;
+# "standard" = fixed sentences, no AI at all.
+letter_writer: "claude"
+# Writer B (agent): on "Ich bewerbe mich" Claude Code works as a session (writer_model, thinking on, writer_effort)
+# with the skill .claude/skills/jobappauto-write. It may read the package folder and Job App Docs and writes only
+# into <package>/writer_out/. The app shows the letter with Claude's notes ("True, keep" or "Remove"). classic = the
+# letter_writer path above (also used when Claude Code cannot be reached; the window says so).
+writer: "agent"
+writer_model: "sonnet"
+writer_effort: "medium"
+writer_timeout: 600
+# Daily run (python -m jobfilter.daily, skill jobappauto-daily): new jobs one run takes, shared by the CV versions.
+daily_jobs: 10
+# The daily plan: up to daily_prepare good jobs are rated and ordered; the best daily_auto get letter, CV and form;
+# the rest wait in "Next, when you are here" without tokens. A job below daily_min_chance is never taken to fill places.
+daily_prepare: 20
+daily_auto: 10
+# A run at the start and then every daily_every_hours while the computer is on (the scheduled task runs
+# "python -m jobfilter.daily auto"), at most daily_max_runs a day; a run still going is never started twice.
+daily_every_hours: 5
+daily_max_runs: 4
+daily_read_limit: 600
+daily_min_chance: 55
+# Forms: Claude in Chrome through Claude Code, Claude Haiku (letters: letter_model sonnet, writer_effort medium).
+form_filler: "claude"
+# The app's extension in the same Chrome: "uploads" puts the files into every file field; Claude fills the text.
+extension_mode: "uploads"
+# Quality record: every application is checked without a model; once per run Claude Sonnet reads the three weakest and
+# the three best (six short requests). false switches the reading off.
+quality_review: true
+form_model: "haiku"
+form_timeout: 420
+form_permission_mode: "dontAsk"
+letter_prefetch: 0  # 0 writes only after Apply next; 1 also prepares the following letter
+# Claude Haiku 4.5: answers without thinking first, about ten times fewer tokens than Haiku 5.5
+# (measured 2026-12-02). "haiku" means the same. Another Haiku model by its full ID, e.g. "claude-haiku-5-5".
+claude_model: "claude-haiku-4-5"
+# Everything written in the CV and the cover letter (letter, keyword lines, CV rewording): "sonnet" (default; an
+# empty value means sonnet too) writes better German at 3 to 5 times the tokens; "opus" is possible; "haiku" only
+# when you write it here. Form answers, field reading and the chat stay on claude_model (Claude Haiku 4.5).
+letter_model: "sonnet"
+# Effort of the same CV and letter requests: empty = as before ("--effort low", thinking off); low, medium or high
+# sends "--effort <level>" (needs letter_model sonnet or opus: Claude Haiku 4.5 has no effort setting; doctor checks
+# it). A CLAUDE_CODE_EFFORT_LEVEL variable on your PC would override the level, so jobfilter removes it from its
+# own Claude requests.
+letter_effort: ""
+# How the fact check treats the letter and the CV lines Claude writes for an ad. review (default): a sentence the check
+# doubts stays in the letter and is marked; the letter window and the keyword window show it with the reason and two
+# buttons, "True, keep" (stored, not asked again) and "Remove"; the documents are uploaded when no marked sentence is
+# left. off: no fact check. strict: a draft that fails is refused (the standard letter after three). A second greeting,
+# text about the writing task and a wrong employer or job title are refused in every mode.
+letter_check: review
+answer_language: "de"  # "de": every answer in formal German, also on an English form; "auto": in the language of each question; "en": always English
+openai_model: "gpt-5-mini"
+
+# Used for distance reporting only. Change both values when replicating the project.
+home_city: ""
+home_coordinates: []
+browser: "auto"
+jd_archive_dir: "Bewerbungen/Stellenarchiv"
+# Company ATS feeds have inconsistent location strings. These values define which
+# public feed entries count as relevant to the configured country/region.
+company_ats_location_terms:
+  - "germany"
+  - "deutschland"
+  - "baden-württemberg"
+  - "bavaria"
+  - "bayern"
+  - "berlin"
+  - "bonn"
+  - "cologne"
+  - "düsseldorf"
+  - "frankfurt"
+  - "hamburg"
+  - "hannover"
+  - "heidelberg"
+  - "köln"
+  - "munich"
+  - "münchen"
+  - "nuremberg"
+  - "stuttgart"
+  - "remote germany"
+  - "germany remote"
+  - "remote - germany"
+  - "dach"
+  - "emea"
+  - "europe"
+
+# Write recoverable partial workbooks after this many processed ads.
+checkpoint_every: 100
+
+# These employers are flagged for review, never automatically removed.
+staffing_agency_names:
+  - "FERCHAU"
+  - "Brunel"
+# Staffing agencies (recognised from their name, the names above or their own words in the ad, such as
+# "Personalvermittlung", "Arbeitnehmerüberlassung", "für unseren Kunden"): at most this many of every 10 packages of
+# one Prepare come from one agency; the others wait for the next Prepare. 0 switches the cap off.
+staffing_agency_cap: 3
+# My search (the person sets these in the jobfilter window; empty = from the setup and the profile). The target jobs
+# per CV version, the region and the radius are the search addresses in urls.txt; languages and salary are in the profile.
+staffing_agencies: "yes"
+remote: ""
+travel: ""
+field_sales: ""
+avoid_fields: ["Bank", "Sparkasse", "Volksbank", "Raiffeisenbank"]
+skip_employers: []
+
+# Polite per-host network pacing.
+min_delay: 2.5
+max_delay: 6.0
+long_pause_every: 25
+long_pause_min: 15.0
+long_pause_max: 30.0
+
+# Independent pacing between advertisements.
+position_delay_min: 3.0
+position_delay_max: 5.0
+position_batch_size_min: 50
+position_batch_size_max: 100
+position_batch_pause_min: 60.0
+position_batch_pause_max: 120.0
+
+max_retries: 3
+request_timeout: 30.0
+
+# Zero means unlimited.
+max_ads: 0
+max_pages: 0
+
+# Prefer the public BA JSON endpoint, with safe HTML fallback.
+arbeitsagentur_use_api: true
+
+thresholds:
+  priority: 12
+  review: 6
+
+user_agents:
+  - "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+  - "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15"

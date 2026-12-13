@@ -1,0 +1,1302 @@
+"""Writer B (2026-12-12): Claude Code writes the letter and the CV changes as a session.
+
+On "Ich bewerbe mich" (and "Write again") the app puts the job's inputs into ``<package>/writer_in/`` and starts the
+person's own Claude Code (model ``writer_model``, thinking on, ``--effort writer_effort``, signed in with the plan,
+no key) in the package folder. The instructions are the skill ``.claude/skills/jobappauto-write/SKILL.md`` (a copy
+goes into writer_in/, because the session can read nothing outside the package folder and Job App Docs). Claude
+writes ``writer_out/letter.json``, ``cv_changes.json``, ``keywords.json`` and ``notes.json``.
+
+The app checks only form and hard stops (one greeting, the right employer and title, one page, no text about the
+task), builds the DOCX files with the existing builders and shows the letter with Claude's notes. There is no fact
+gate and no standard letter because of a check: the person decides every marked sentence ("True, keep" or
+"Remove"). Uploads wait only while a marked sentence or a field such as "[Gehaltsvorstellung]" is open.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+import zipfile
+from datetime import date
+from pathlib import Path
+from typing import Any, Callable, Mapping, Sequence
+
+import yaml
+
+SKILL_FILE = Path(__file__).resolve().parents[1] / ".claude" / "skills" / "jobappauto-write" / "SKILL.md"
+IN = "writer_in"          # only the ad text the person pasted
+RUNS = "writer_runs"      # one new folder per session: input.md and Claude's four files (never deleted while in use)
+OUT = "writer_out"        # the single output folder of builds before 2026-12-12 16:00 (still read, never removed)
+DONE = "done.json"        # written last: the run whose letter was built is the current one
+OUTPUT_FILES = ("letter.json", "cv_changes.json", "keywords.json", "notes.json")
+
+
+FIXED_DIR = "writer_fixed"   # in out/: the part of every session that is the same for all her jobs
+
+
+def prompt(fixed: Path) -> str:
+    """The same words for every job (the job's own data is in job.md of the working folder), so Claude Code can
+    read the start of each session, and the fixed file, from its cache (HQ, 2026-12-12: least tokens)."""
+    return (f"Lies zuerst die Datei {Path(fixed).as_posix()} ganz (Anweisungen, ihre Fakten und Lebenslaufdaten), "
+            "dann job.md in deinem Arbeitsordner (diese Stelle). Befolge die Anweisungen genau. Lies keine andere "
+            "Datei. Schreibe die vier Dateien in einem Schritt in deinen Arbeitsordner und antworte zum Schluss mit "
+            "einer Zeile.")
+
+
+# ------------------------------------------------------------------------------------------------------ files
+# A package lies in OneDrive: OneDrive, the virus scanner, Word or an open Explorer window can hold a file or a folder
+# for a moment (HQ's real run, 2026-12-12: "[WinError 5] Access is denied: ...\\writer_out"). Nothing here deletes a
+# folder in use; every write retries for a few seconds and then goes on under a new name instead of failing.
+
+LOCK_WAIT = 5.0   # seconds a locked file or folder is tried again before a new name is used
+
+
+def _io(action: Callable[[], Any], seconds: float | None = None) -> Any:
+    deadline = time.monotonic() + (LOCK_WAIT if seconds is None else seconds)
+    while True:
+        try:
+            return action()
+        except PermissionError:
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(0.4)
+
+
+def _free_name(target: Path) -> Path:
+    for number in range(2, 100):
+        candidate = target.with_name(f"{target.stem}_{number}{target.suffix}")
+        if not candidate.exists():
+            return candidate
+    return target.with_name(f"{target.stem}_{int(time.time())}{target.suffix}")
+
+
+def place(temporary: Path, target: Path) -> Path:
+    """Move a finished file into place. When the old file stays locked, the new one keeps a new name (the caller
+    records it); the old file is left alone."""
+    try:
+        _io(lambda: os.replace(temporary, target))
+        return target
+    except PermissionError:
+        other = _free_name(target)
+        _io(lambda: os.replace(temporary, other))
+        return other
+
+
+def write_text(path: Path, text: str) -> Path:
+    """Write a file whole (temporary file, then into place); a locked file is kept and a new name is used."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    _io(lambda: temporary.write_text(text, encoding="utf-8"))
+    return place(temporary, path)
+
+
+def write_json(path: Path, value: Any) -> Path:
+    return write_text(path, json.dumps(value, ensure_ascii=False, indent=1))
+
+
+def new_run(folder: Path) -> Path:
+    """A new folder for one session (writer_runs/run_<time>)."""
+    base = Path(folder) / RUNS
+    for attempt in range(20):
+        name = time.strftime("run_%Y%m%d-%H%M%S") + (f"-{attempt}" if attempt else "")
+        path = base / name
+        if path.exists():
+            continue
+        try:
+            _io(lambda: path.mkdir(parents=True))
+            return path
+        except (FileExistsError, PermissionError):
+            continue
+    raise WriterProblem("failed", f"No new folder could be made in {base} (the folder is locked).")
+
+
+def current_out(folder: Path) -> Path | None:
+    """The folder of the current letter: the newest finished run, else the output folder of an older build."""
+    runs = Path(folder) / RUNS
+    try:
+        finished = sorted((path for path in runs.iterdir() if (path / DONE).is_file()), key=lambda path: path.name)
+    except OSError:
+        finished = []
+    if finished:
+        return finished[-1]
+    legacy = Path(folder) / OUT
+    return legacy if (legacy / "letter.json").is_file() else None
+
+
+def cleanup_runs(folder: Path, keep: int = 3) -> list[str]:
+    """Remove old run folders, best effort: a folder that stays locked is left for the next time."""
+    current = current_out(folder)
+    runs = Path(folder) / RUNS
+    try:
+        folders = sorted((path for path in runs.iterdir() if path.is_dir()), key=lambda path: path.name)
+    except OSError:
+        return []
+    left = []
+    for path in folders[:-keep] if keep else folders:
+        if path == current:
+            continue
+        try:
+            shutil.rmtree(path)
+        except OSError:
+            left.append(path.name)
+    return left
+# Every flag the session needs; checked against the installed Claude Code's own --help before the first run.
+FLAGS = ("--model", "--effort", "--tools", "--allowedTools", "--permission-mode", "--permission-prompts",
+         "--restricted", "--strict-mcp-config", "--disable-slash-commands", "--no-session-persistence",
+         "--output-format")
+TOOLS = "Read,Glob,Grep,Write"
+# Used when this Claude Code lists them (HQ 2026-12-13, the cache): fixed.md in the system prompt, so every session
+# reads it from the shared cache, and the per-session context out of the system prompt.
+CACHE_FLAGS = ("--append-system-prompt-file", "--exclude-dynamic-system-prompt-sections")
+# HQ's run of 2026-12-13: her --help did not list them, so none was sent. Both are in the official CLI reference, so
+# they are tried; an option this Claude Code refuses ends the start before any token, and it is left out from then on
+# (remembered in refused_options.json in the writer's folder).
+_refused: set[str] = set()
+_version_cache: dict[str, str] = {}
+
+
+def claude_version(executable: str, runner: Callable[..., Any] = subprocess.run) -> str:
+    if runner is not subprocess.run:     # a stand-in in tests: no version to read
+        return ""
+    if executable not in _version_cache:
+        try:
+            done = runner([executable, "--version"], capture_output=True, text=True, encoding="utf-8", errors="replace",
+                          timeout=30, stdin=subprocess.DEVNULL)
+            _version_cache[executable] = str(getattr(done, "stdout", "") or "").strip()[:60]
+        except (OSError, subprocess.SubprocessError):
+            _version_cache[executable] = ""
+    return _version_cache[executable]
+
+
+def _refused_options(work: Path) -> set[str]:
+    try:
+        return _refused | set(json.loads((work / "refused_options.json").read_text(encoding="utf-8")))
+    except (OSError, ValueError, TypeError):
+        return set(_refused)
+
+
+def _refuse(work: Path, flag: str) -> None:
+    _refused.add(flag)
+    try:
+        (work / "refused_options.json").write_text(json.dumps(sorted(_refused_options(work) | {flag})), encoding="utf-8")
+    except OSError:
+        pass
+def allowed() -> tuple[str, ...]:
+    return ("Read", "Glob", "Grep", "Write(./**)", "Edit(./**)")  # the working folder only; Edit rules govern writing
+FIELD = re.compile(r"\[(Gehaltsvorstellung|[A-ZÄÖÜ][^\]\n]{2,40})\]")
+GREETING = re.compile(r"\b(Sehr geehrte[rn]?|Liebe[rs]?|Hallo|Guten Tag)\b")
+META = re.compile(r"(\bJSON\b|writer_(?:in|out|runs)|run_\d{8}|SKILL\.md|\bals (?:KI|Sprachmodell)\b|\bHier (?:ist|sind) (?:das|der|die|ein)\b|"
+                  r"\bIch habe (?:das|den|die) (?:Anschreiben|Brief|Dateien)\b|\bdiese[sm]? Anschreiben\b.{0,20}\bgeschrieben\b|"
+                  r"\bAnweisung(?:en)?\b|\bPrompt\b)", re.IGNORECASE)
+MAX_WORDS = 260   # paragraphs + closing; about one page in the template (Calibri 11, A4)
+_help_cache: dict[str, str] = {}
+
+
+class WriterProblem(Exception):
+    """``kind``: needs_ad (no employer text: ask the person to paste the ad), unavailable (Claude Code missing, signed
+    out or lacking a needed option: the classic writer takes over), failed (the session ended without usable files),
+    form (a hard stop after one retry)."""
+
+    def __init__(self, kind: str, message: str) -> None:
+        super().__init__(message)
+        self.kind = kind
+
+
+# ------------------------------------------------------------------------------------------------------ the ad text
+
+_BA_CHROME = [
+    r"Jobsuche der BA", r"Zur Jobsuche", r"Startseite", r"Vormerken", r"Notiz / Status", r"Notiz hinzufügen",
+    r"Bitte anmelden, um diese Funktion zu nutzen\.", r"Bewerbungsstatus hinzufügen", r"\bTeilen\b",
+    r"Vollständige Stellenbeschreibung bei unserem Kooperationspartner einsehen:?", r"Externe Seite öffnen",
+    r"Stelle betreut durch (?:Arbeitgeber|Agentur für Arbeit)", r"Veröffentlichungsdatum:\s*Vor \d+ Tagen? veröffentlicht",
+    r"Zur Bewerbung", r"Jetzt bewerben", r"Merken", r"Drucken",
+]
+_FOOTER = re.compile(r"(Fußbereich|Verstoß melden|Quelle:\s|Cookie-?Einstellungen|Datenschutzerklärung\s+Impressum)")
+_CSS = re.compile(r"(/\*.*?\*/|@(?:font-face|keyframes|media|import)[^{]*\{(?:[^{}]|\{[^{}]*\})*\}|"
+                  r"[#.:\w\-\[\]=\"' >,*()]+\{[^{}]{0,2000}\})", re.S)
+
+
+def clean_ad(text: str) -> str:
+    """The employer's text without the job board's menus, footer and page code (one real run's saved text began with the
+    Arbeitsagentur's menu; another was 31,000 characters of CSS)."""
+    value = str(text or "").replace("\r", "")
+    for _ in range(3):
+        value = _CSS.sub(" ", value)
+    footer = _FOOTER.search(value)
+    if footer and footer.start() > 200:
+        value = value[:footer.start()]
+    marker = re.search(r"Stellenbeschreibung\s", value)
+    if marker and len(value) - marker.end() > 400:
+        head = value[:marker.start()]
+        facts = re.findall(r"(Arbeitsort\s+[^|]{2,60}?|Anstellungsart\s+\w+|Beginn\s+[\w. ]{2,20}?|Befristung\s+\w+)"
+                           r"(?=\s+(?:Angebotsart|Anstellungsart|Befristung|Beginn|Berufsbezeichnung|Vormerken|$))", head)
+        value = (" · ".join(" ".join(item.split()) for item in facts) + "\n\n" if facts else "") + value[marker.end():]
+    for pattern in _BA_CHROME:
+        value = re.sub(pattern, " ", value)
+    value = re.sub(r"[ \t]+", " ", value)
+    value = re.sub(r"\n\s*\n\s*(\n\s*)+", "\n\n", value)
+    return value.strip()
+
+
+def employer_words(text: str) -> int:
+    """Words of real text: words of letters, not code or numbers."""
+    return len(re.findall(r"\b[A-Za-zÄÖÜäöüß][a-zäöüß]{2,}\b", text))
+
+
+def ad_text(folder: Path) -> tuple[str, str]:
+    """(cleaned text, source). A pasted ad wins; then the brief's full text, its sections, the saved ad."""
+    pasted = sorted((folder / IN).glob("ad_pasted*.txt"), key=lambda path: path.stat().st_mtime) if (folder / IN).is_dir() else []
+    if pasted and pasted[-1].read_text(encoding="utf-8").strip():
+        return clean_ad(pasted[-1].read_text(encoding="utf-8")), "pasted"
+    try:
+        brief = json.loads((folder / "letter_brief.json").read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        brief = {}
+    candidates = [("brief_full", str(brief.get("ad_text_full") or "")), ("brief", str(brief.get("ad_text") or ""))]
+    saved = folder / "stellenanzeige.txt"
+    if saved.is_file():
+        candidates.append(("saved", saved.read_text(encoding="utf-8", errors="replace")))
+    best = ("", "")
+    for source, raw in candidates:
+        cleaned = clean_ad(raw)
+        if employer_words(cleaned) > employer_words(best[0]):
+            best = (cleaned, source)
+    return best
+
+
+# ------------------------------------------------------------------------------------------------------ the inputs
+
+
+def _yaml(path: Path) -> Any:
+    try:
+        return yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    except (OSError, ValueError):
+        return {}
+
+
+
+def anlagen_names(config, ad_text: str = "") -> list[str]:
+    """The documents of the letter's "Anlagen:" line after "Lebenslauf", from the one attachment index: with the typed
+    index (Farzad, 2026-12-13) the labels of the person's confirmed files (the restricted one only when the ad asks
+    for it); with the older page index its categories."""
+    from . import attachtypes
+    try:
+        index = _yaml(Path(config.attachment_index_path))
+    except Exception:  # noqa: BLE001 - no index: no documents in the line
+        return []
+    if attachtypes.typed(index):
+        return attachtypes.labels(index, ad_text)
+    kinds = {"certificates": "Zeugnisse", "references": "Arbeitszeugnisse"}
+    return sorted({kinds[item.get("category")] for item in index.get("documents") or [] if item.get("category") in kinds})
+
+def prepare(folder: Path, config, note: str = "", run: Path | None = None) -> dict[str, Any]:
+    """Write <run>/input.md for one package and return the brief. Raises WriterProblem("needs_ad") without ad text."""
+    from . import letterhead
+    folder = Path(folder)
+    manifest = json.loads((folder / "application.json").read_text(encoding="utf-8-sig"))
+    text, source = ad_text(folder)
+    if employer_words(text) < 60:
+        raise WriterProblem("needs_ad", "The ad's text could not be read (only the job board's page was saved). "
+                                        "Open the ad, copy its text and paste it here; then the letter is written.")
+    work = run or new_run(folder)
+    docs = Path(config.job_documents_dir).resolve()
+    profile = _yaml(Path(config.applicant_profile_path))
+    family = str(manifest.get("primary_cv_family") or "")[:3] or "B01"
+    selection = Path(config.cv_selection_dir) / f"{family}.yaml"
+    example = docs.parent / "workspace" / "letters" / "out" / f"Anschreiben_Vorlage_{family}.md"
+    if example.is_file():
+        example_text = example.read_text(encoding="utf-8")
+    else:
+        bank = _yaml(docs / "anschreiben_bausteine.yaml")
+        example_text = "\n\n".join(str(item) for item in bank.get(family) or [])
+    person = letterhead.contact(text)
+    postal = letterhead.address(text)
+    keep = ("salutation", "academic_title", "first_name", "last_name", "email", "phone", "street", "house_number",
+            "postal_code", "city", "country", "german_level", "english_level", "language_statement_de", "start_date",
+            "salary", "relocation", "travel_willingness", "driving_licence", "work_authorisation_text")
+    attachments = anlagen_names(config, text)
+    brief = {
+        "job": {"title": str(manifest.get("title") or ""), "employer": str(manifest.get("employer") or ""),
+                "location": str(manifest.get("location") or ""), "url": str(manifest.get("url") or ""),
+                "contact_in_ad": person.line() if person else "", "address_in_ad": list(postal) if postal else [],
+                "ad_source": source},
+        "profile": {key: profile.get(key, "") for key in keep if str(profile.get(key, "") or "").strip()},
+        "family": {"code": family, "name": str(manifest.get("primary_cv_family") or "")},
+        "documents_for_anlagen": attachments,
+        "note_from_person": note.strip(),
+        "today": date.today().strftime("%d.%m.%Y"),
+    }
+    facts = _read(Path(config.evidence_path) if getattr(config, "evidence_path", None) else docs / "nachweise.yaml")
+    brief["fixed_file"] = str(write_fixed(fixed_dir(config), facts, _read(Path(config.cv_data_path)),
+                                          not_hers(docs / "profile_answers.yaml")))
+    write_job(work, brief, text, _read(selection), example_text)
+    return brief
+
+
+def _read(path: Path) -> str:
+    try:
+        return Path(path).read_text(encoding="utf-8")
+    except OSError:
+        return ""
+
+
+def fixed_dir(config) -> Path:
+    return Path(config.job_documents_dir).resolve().parent / "out" / FIXED_DIR
+
+
+def not_hers(path: Path) -> list[str]:
+    """Topics she answered "no" to in the profile interview (tools/profile_questions.py)."""
+    answers = _yaml(Path(path)).get("answers") or []
+    return sorted({term for item in answers if item.get("answer") == "no" for term in item.get("terms") or [item.get("topic")]
+                   if term})
+
+
+def write_fixed(folder: Path, facts: str, cv_data: str, no: Sequence[str] = ()) -> Path:
+    """The part of every session that is the same for all her jobs: the instructions, her facts, her CV data. Its
+    name carries its content's fingerprint, so it is written once and a changed fact gives a new file."""
+    import hashlib
+    skill = re.sub(r"\A---.*?---\s*", "", _read(SKILL_FILE), flags=re.S)   # the frontmatter is for the skill list only
+    text = "\n\n".join([
+        skill.strip(),
+        "# Feste Eingaben (gleich f\u00fcr alle Stellen)",
+        "## 1. Fakten (nachweise.yaml)\n\n```yaml\n" + facts.strip() + "\n```",
+        "## 2. Lebenslauf-Daten (lebenslauf_daten.yaml)\n\n```yaml\n" + cv_data.strip() + "\n```",
+        *(["## Nicht ihre Erfahrung (ihre Antwort im Profilinterview: nein; nur als etwas, das sie lernen will)\n\n"
+           + "\n".join(f"- {term}" for term in no)] if no else []),
+    ]) + "\n"
+    path = Path(folder) / f"fixed_{hashlib.sha256(text.encode('utf-8')).hexdigest()[:12]}.md"
+    if not path.is_file():
+        write_text(path, text)
+    return path
+
+
+def _job_brief(work: Path) -> str:
+    """The brief of job.md (its JSON block), as text."""
+    text = _read(Path(work) / "job.md")
+    match = re.search(r"## 3\. Brief\n\n```json\n(.*?)\n```", text, re.S)
+    return match.group(1) if match else "{}"
+
+
+def write_job(work: Path, brief: Mapping[str, Any], ad: str, cv_family: str, example: str) -> Path:
+    """This job's own data, read after the fixed file."""
+    sections = [
+        "# Diese Stelle",
+        "## 3. Brief\n\n```json\n" + json.dumps(brief, ensure_ascii=False, indent=1) + "\n```",
+        "## 4. Stellenanzeige\n\n" + ad.strip(),
+        "## 5. Lebenslauf dieser Familie (cv_family.yaml)\n\n```yaml\n" + cv_family.strip() + "\n```",
+        "## 6. Beispielbrief\n\n" + (example.strip() or "(keiner)"),
+    ]
+    return write_text(work / "job.md", "\n\n".join(sections) + "\n")
+
+
+OPEN_POINTS = "Open points.md"
+_QUESTIONS_HEADING = "## Questions from Claude's letters"
+
+
+def add_open_points(root: Path, manifest: Mapping[str, Any], questions: Sequence[str]) -> int:
+    """Claude's questions go into "Open points.md" in the person's folder, one line each, so her setup chat can pick
+    them up (HQ, 2026-12-12). A question already listed is not added again. Returns the number of new lines."""
+    path = Path(root) / OPEN_POINTS
+    text = _read(path)
+    known = text.casefold()
+    job = f"{manifest.get('employer') or ''}, {manifest.get('title') or ''}".strip(", ")
+    today = date.today().isoformat()
+    lines = [f"- {today} ({job}): {' '.join(str(item).split())}" for item in questions
+             if str(item).strip() and " ".join(str(item).split()).casefold() not in known]
+    if not lines:
+        return 0
+    if _QUESTIONS_HEADING not in text:
+        text = text.rstrip() + ("\n\n" if text.strip() else "") + _QUESTIONS_HEADING + "\n\n"
+    _io(lambda: path.write_text(text.rstrip("\n") + "\n" + "\n".join(lines) + "\n", encoding="utf-8"))
+    return len(lines)
+
+
+# ------------------------------------------------------------------------------------------------------ the session
+
+
+def help_text(executable: str, runner: Callable[..., Any] = subprocess.run) -> str:
+    if executable not in _help_cache:
+        from .claude_writer import NO_WINDOW
+        try:
+            done = runner([executable, "--help"], capture_output=True, text=True, encoding="utf-8", errors="replace",
+                          timeout=60, creationflags=NO_WINDOW, stdin=subprocess.DEVNULL)
+            _help_cache[executable] = str(getattr(done, "stdout", "") or "") + str(getattr(done, "stderr", "") or "")
+        except (OSError, subprocess.SubprocessError):
+            _help_cache[executable] = ""
+    return _help_cache[executable]
+
+
+def missing_flags(executable: str, runner: Callable[..., Any] = subprocess.run) -> list[str]:
+    """The options of FLAGS that this Claude Code's --help does not list (an older version)."""
+    text = help_text(executable, runner)
+    return [flag for flag in FLAGS if not re.search(rf"(?<![\w-]){re.escape(flag)}(?![\w-])", text)]
+
+
+def command(executable: str, fixed: Path | None = None, *, model: str = "sonnet", effort: str = "medium") -> list[str]:
+    """The session runs in the job's working folder (writer_runs/run_<time>): only Read, Glob, Grep and Write; it
+    writes only there; it reads only there and in the fixed folder (--restricted confines the file tools to the
+    working directories and removes the tools that run code or fetch the web); no MCP servers, skills, settings
+    files or saved session; anything else is denied without a prompt (--permission-mode dontAsk,
+    --permission-prompts none). Thinking stays on (no --thinking flag)."""
+    extra = ["--add-dir", str(Path(fixed).resolve().parent)] if fixed else []
+    return [executable, "-p", "--model", model, "--effort", effort, "--tools", TOOLS, "--allowedTools", *allowed(),
+            "--permission-mode", "dontAsk", "--permission-prompts", "none", "--restricted", *extra,
+            "--strict-mcp-config", "--disable-slash-commands", "--no-session-persistence", "--output-format", "json"]
+
+
+def ready(runner: Callable[..., Any] = subprocess.run) -> str:
+    """The claude executable when Writer B can run: installed, signed in with the plan (no key), and new enough to
+    know every option of the session. Token-free. Raises WriterProblem("unavailable")."""
+    from .claude_writer import TERMINAL, check_plan, find_claude, ClaudeUnavailable
+    executable = find_claude()
+    if not executable:
+        raise WriterProblem("unavailable", "Claude Code is not installed on this computer.")
+    try:
+        check_plan(runner)
+    except ClaudeUnavailable as error:
+        raise WriterProblem("unavailable", str(error)) from error
+    missing = missing_flags(executable, runner)
+    if missing:
+        raise WriterProblem("unavailable", "This Claude Code is too old for Writer B (missing " + ", ".join(missing)
+                            + f"). Update it: in {TERMINAL} run: claude update")
+    return executable
+
+
+def workdir(config) -> Path:
+    """The one working folder of every writer session (HQ, 2026-12-12: the cache did not hold while each job had its
+    own folder). Outside OneDrive and outside any git folder, so Claude Code starts every session alike."""
+    chosen = str(getattr(config, "writer_workdir", "") or "").strip()
+    if chosen:
+        return Path(chosen).expanduser()
+    if os.name == "nt":
+        base = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local")
+    elif sys.platform == "darwin":
+        base = Path.home() / "Library" / "Application Support"
+    else:
+        base = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share")
+    return base / "JobAppAuto" / "writer_work"
+
+
+class _WorkLock:
+    """One writer session at a time in the shared working folder."""
+
+    def __init__(self, folder: Path, wait: float, stale: float) -> None:
+        self.path, self.wait, self.stale = folder / ".session.lock", wait, stale
+
+    def __enter__(self):
+        deadline = time.monotonic() + self.wait
+        while True:
+            try:
+                handle = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+                os.write(handle, str(os.getpid()).encode())
+                os.close(handle)
+                return self
+            except FileExistsError:
+                try:
+                    if time.time() - self.path.stat().st_mtime > self.stale:
+                        self.path.unlink()
+                        continue
+                except OSError:
+                    pass
+                if time.monotonic() > deadline:
+                    raise WriterProblem("failed", "Another letter is being written; this one waited too long.")
+                time.sleep(1.0)
+
+    def __exit__(self, *args):
+        try:
+            self.path.unlink()
+        except OSError:
+            pass
+
+
+CACHED_PROMPT = ("Deine Anweisungen, ihre Fakten und Lebenslaufdaten stehen oben in deinen Anweisungen (fixed.md). "
+                 "Diese Stelle (job.md) steht unten. Lies keine Datei. Schreibe die vier Dateien in einem Schritt in "
+                 "deinen Arbeitsordner und antworte zum Schluss mit einer Zeile.\n\n# job.md\n\n")
+WORK_PROMPT = ("Lies zuerst fixed.md in deinem Arbeitsordner ganz (Anweisungen, ihre Fakten und Lebenslaufdaten), dann "
+               "job.md (diese Stelle). Befolge die Anweisungen genau. Lies keine andere Datei. Schreibe die vier Dateien "
+               "in einem Schritt in deinen Arbeitsordner und antworte zum Schluss mit einer Zeile.")
+
+
+def _her_folder(config) -> Path:
+    return Path(config.job_documents_dir).resolve().parent
+
+
+def log_session(config, folder: Path, record: Mapping[str, Any], *, attempt: int, ok: bool, error: str = "") -> None:
+    """Every Claude session of a letter, also a failed or second one (HQ's real run: they were missing)."""
+    try:
+        application_id = str(json.loads((Path(folder) / "application.json").read_text(encoding="utf-8-sig")).get("application_id") or "")
+    except (OSError, ValueError):
+        application_id = Path(folder).name.split("_")[0]
+    usage = record.get("usage") or {}
+    line = {"kind": "session", "time": time.strftime("%Y-%m-%dT%H:%M:%S"), "application_id": application_id,
+            "attempt": attempt, "ok": ok, "error": error[:200], "seconds": record.get("seconds"), "usage": usage,
+            "tokens": sum(int(usage.get(key) or 0) for key in ("input_tokens", "output_tokens", "cache_creation_input_tokens")),
+            "cache_writes": int(usage.get("cache_creation_input_tokens") or 0),
+            "cache_reads": int(usage.get("cache_read_input_tokens") or 0), "cost_usd": record.get("cost_usd"),
+            "turns": record.get("turns"), "model": record.get("model"), "effort": record.get("effort"),
+            "cached_prompt": record.get("cached_prompt"), "fixed_sha": record.get("fixed_sha"),
+            "help_offers": record.get("help_offers"), "sent_options": record.get("sent_options"),
+            "refused_options": record.get("refused_options"), "claude_version": record.get("claude_version"),
+            "prompt_head": str(record.get("prompt_head") or "")[:300]}
+    try:
+        from .safeio import append_jsonl
+        append_jsonl(_her_folder(config) / "out" / "writer_usage.jsonl", line)
+    except Exception:  # noqa: BLE001 - the log never stops a letter
+        pass
+
+
+def run_session(folder: Path, config, runner: Callable[..., Any] = subprocess.run, executable: str = "",
+                run: Path | None = None, attempt: int = 1) -> dict[str, Any]:
+    """One Claude Code session in the shared working folder; its four files are then copied into the job's run
+    folder ``run``. Returns {seconds, usage, ...}."""
+    from .claude_writer import NO_WINDOW, TERMINAL, _plan_env
+    executable = executable or ready(runner)
+    out = run or new_run(folder)
+    try:
+        fixed = Path(json.loads(_job_brief(out))["fixed_file"])
+    except (KeyError, TypeError, ValueError):
+        fixed = None
+    work = workdir(config)
+    work.mkdir(parents=True, exist_ok=True)
+    argv = command(executable, None, model=str(getattr(config, "writer_model", "sonnet")),
+                   effort=str(getattr(config, "writer_effort", "medium")))
+    have = help_text(executable, runner)
+    offered = {flag: bool(re.search(rf"(?<![\w-]){re.escape(flag)}(?![\w-])", have)) for flag in CACHE_FLAGS}
+    refused = _refused_options(work)
+    sent = [flag for flag in CACHE_FLAGS if flag not in refused]
+    cached = "--append-system-prompt-file" in sent
+    if cached:
+        argv += ["--append-system-prompt-file", str(work / "fixed.md")]
+    if "--exclude-dynamic-system-prompt-sections" in sent:
+        argv += ["--exclude-dynamic-system-prompt-sections"]
+    timeout = int(getattr(config, "writer_timeout", 600))
+    record: dict[str, Any] = {"seconds": 0, "usage": {}, "model": getattr(config, "writer_model", "sonnet"),
+                              "effort": getattr(config, "writer_effort", "medium"), "command": argv[1:],
+                              "help_offers": offered, "sent_options": sent, "refused_options": sorted(refused),
+                              "claude_version": claude_version(executable, runner)}
+    with _WorkLock(work, wait=timeout * 2, stale=timeout + 120):
+        for name in (*OUTPUT_FILES, "job.md"):
+            try:
+                (work / name).unlink()
+            except OSError:
+                pass
+        fixed_text = _read(fixed) if fixed else ""
+        if _read(work / "fixed.md") != fixed_text:
+            write_text(work / "fixed.md", fixed_text)
+        job_text = _read(out / "job.md")
+        write_text(work / "job.md", job_text)
+        prompt_text = CACHED_PROMPT + job_text if cached else WORK_PROMPT
+        record.update({"cached_prompt": cached, "prompt_head": prompt_text[:300],
+                       "fixed_sha": hashlib.sha256(fixed_text.encode("utf-8")).hexdigest()[:12]})
+        started = time.perf_counter()
+        try:
+            done = runner(argv, input=prompt_text, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                          cwd=str(work), env=_plan_env(thinking_off=False), timeout=timeout, creationflags=NO_WINDOW)
+        except subprocess.TimeoutExpired as error:
+            log_session(config, folder, record, attempt=attempt, ok=False, error="timeout")
+            raise WriterProblem("failed", f"Claude did not finish within {timeout} seconds.") from error
+        except OSError as error:
+            raise WriterProblem("unavailable", f"Claude Code could not be started: {error}") from error
+        for name in OUTPUT_FILES:
+            if (work / name).is_file():
+                write_text(out / name, _read(work / name))
+    seconds = round(time.perf_counter() - started, 1)
+    complaint = f"{getattr(done, 'stdout', '') or ''} {getattr(done, 'stderr', '') or ''}"
+    if getattr(done, "returncode", 0):
+        unknown = [flag for flag in sent if re.search(rf"unknown option[^\n]*{re.escape(flag)}", complaint, re.I)]
+        if unknown:                      # refused before any request: no tokens; once more without it
+            for flag in unknown:
+                _refuse(work, flag)
+            return run_session(folder, config, runner, executable, out, attempt)
+    raw = str(getattr(done, "stdout", "") or "").strip()
+    try:
+        answer = json.loads(raw)
+    except ValueError:
+        answer = {"is_error": True, "result": raw or str(getattr(done, "stderr", "") or "")}
+    if not isinstance(answer, dict):
+        answer = {"is_error": True, "result": raw}
+    result = str(answer.get("result") or "")
+    record.update({"seconds": seconds, "usage": answer.get("usage") or {}, "cost_usd": answer.get("total_cost_usd"),
+                   "turns": answer.get("num_turns"), "result": result[:300]})
+    write_json(out / "run.json", record)
+    lowered = result.casefold()
+    failed = bool(answer.get("is_error") or getattr(done, "returncode", 0))
+    log_session(config, folder, record, attempt=attempt, ok=not failed and not lowered.startswith("stopped"),
+                error=result[:200] if failed or lowered.startswith("stopped") else "")
+    if failed:
+        if any(word in lowered for word in ("log in", "login", "sign in", "authentication", "oauth")):
+            raise WriterProblem("unavailable", f"Claude Code is signed out ({result[:120]}). In {TERMINAL} run: claude auth login")
+        if "limit" in lowered:
+            raise WriterProblem("limit", f"Your Claude plan's usage limit is reached: {result[:200]}")
+        raise WriterProblem("failed", f"Claude Code stopped with an error: {result[:300] or 'no details'}")
+    if lowered.startswith("stopped: knock-out") or lowered.startswith("stopped: knockout"):
+        raise WriterProblem("knockout", result.split(":", 2)[-1].strip()[:300] or "the ad requires something she does not have")
+    if lowered.startswith("stopped"):
+        raise WriterProblem("needs_ad", f"Claude could not use the ad: {result[:200]}. Paste the ad's text.")
+    return record
+
+
+# ------------------------------------------------------------------------------------------------------ the outputs
+
+
+def read_outputs(out: Path) -> dict[str, Any]:
+    out = Path(out)
+    data: dict[str, Any] = {}
+    for name in OUTPUT_FILES:
+        path = out / name
+        try:
+            data[name[:-5]] = clean_text(json.loads(path.read_text(encoding="utf-8-sig")))
+        except (OSError, ValueError) as error:
+            if name == "letter.json":
+                raise WriterProblem("failed", f"Claude did not write a readable {name} ({error}).") from error
+            data[name[:-5]] = {}
+    return data
+
+
+def _words(value: str) -> set[str]:
+    return {word for word in re.findall(r"[a-zäöüß0-9]{3,}", value.casefold()) if word not in {"gmbh", "und", "der", "die", "das", "mbh", "co"}}
+
+
+def _title_core(title: str) -> str:
+    from .claude_writer import GENDER_TAG
+    return GENDER_TAG.sub("", str(title or "")).strip()
+
+
+_TITLE_NOISE = [
+    r"\bwir suchen\b(?:\s+(?:dich|sie|ab sofort|zum n(?:ä|ae)chstm(?:ö|oe)glichen zeitpunkt))*",
+    r"\b\w+/(?:n|r|in|e)\b", r"\b\w+\*(?:n|r|in|e)\b", r"\b(?:eine?n?|einen/eine)\b",
+    r"\b(?:motivierte?n?|engagierte?n?|erfahrene?n?|kommunikative?n?|talentierte?n?|qualifizierte?n?)\b",
+    r"\bab sofort\b", r"\bin (?:voll|teil)zeit\b", r"\(\s*[mwdfx](?:\s*/\s*[mwdfx])+\s*\)", r"\(\s*all genders?\s*\)",
+    r"\bzur verst(?:ä|ae)rkung unseres teams\b", r"\bals\b", r"\bf(?:ü|ue)r\b\s*$",
+]
+
+
+def clean_title(title: str) -> str:
+    """The job as a title: "Wir suchen eine/n motivierte/n Marketing Manager (m/w/d)" becomes "Marketing Manager"
+    (HQ's real run, 2026-12-12)."""
+    text = _title_core(str(title or ""))
+    for pattern in _TITLE_NOISE:
+        text = re.sub(pattern, " ", text, flags=re.IGNORECASE)
+    text = re.sub(r"\s+", " ", text).strip(" -,:;|/")
+    return text or _title_core(str(title or "")).strip()
+
+_ABBREVIATIONS = ("M.Sc.", "B.Sc.", "M.A.", "B.A.", "Dipl.", "z. B.", "z.B.", "u. a.", "u.a.", "d. h.", "d.h.", "bzw.", "ca.", "Nr.", "Dr.", "Prof.", "inkl.",
+                  "etc.", "evtl.", "ggf.", "Str.", "usw.", "vgl.", "o. Ä.", "St.", "Co.", "Hr.", "Fr.", "Mio.", "Tsd.")
+
+
+def sentences(text: str) -> list[str]:
+    """German sentences of one paragraph; abbreviations, ordinal numbers and dates do not end a sentence."""
+    value = str(text or "")
+    for number, short in enumerate(_ABBREVIATIONS):
+        value = value.replace(short, f"\x00{number}\x00")
+    value = re.sub(r"(\d)\.(?=\s*\d|\s+[a-zäöüß]|\s+(?:Januar|Februar|März|April|Mai|Juni|Juli|August|September|"
+                   r"Oktober|November|Dezember)\b)", "\\1\x01", value)     # 1. Januar, 01.01.2027
+    parts = [part.strip() for part in re.split(r"(?<=[.!?])\s+(?=[A-ZÄÖÜ\[„\"])", value) if part.strip()]
+    return [_restore(part) for part in parts]
+
+
+def _restore(text: str) -> str:
+    """The markers of sentences() back to the text (HQ 2026-12-13: a \\x01 reached the DOCX build)."""
+    text = re.sub(r"\x00(\d+)\x00", lambda match: _ABBREVIATIONS[int(match.group(1))], text)
+    return text.replace("\x01", ".")
+
+
+_CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\ufffe\uffff]")
+
+
+def clean_text(value: Any) -> Any:
+    """Every string of a letter or CV change without control characters (a DOCX takes only XML characters)."""
+    if isinstance(value, str):
+        return _CONTROL.sub("", value)
+    if isinstance(value, list):
+        return [clean_text(item) for item in value]
+    if isinstance(value, dict):
+        return {key: clean_text(item) for key, item in value.items()}
+    return value
+
+
+def letter_words(letter: Mapping[str, Any]) -> int:
+    return len(" ".join([*map(str, letter.get("paragraphs") or []), str(letter.get("closing") or "")]).split())
+
+
+def normalise(letter: dict[str, Any]) -> list[str]:
+    """Small fixes of form, each listed: an em dash becomes a comma (project rule), spaces are tidied."""
+    fixes = []
+    def fix(text: str) -> str:
+        new = re.sub("\\s*\u2014\\s*", ", ", str(text or ""))
+        new = re.sub(r"[ \t]+", " ", new).strip()
+        if new != str(text or "").strip():
+            fixes.append(text)
+        return new
+    letter["paragraphs"] = [fix(item) for item in letter.get("paragraphs") or [] if str(item or "").strip()]
+    for key in ("subject", "greeting", "closing", "signoff"):
+        letter[key] = fix(letter.get(key, ""))
+    return fixes
+
+
+DEPARTMENTS = (r"Vertriebsinnendienst|Innendienst|Au(?:ß|ss)endienst|Customer Service|Kundenservice|Kundendienst|Vertrieb|"
+               r"Einkauf|Logistik|Marketing|Buchhaltung|Personalwesen|Backoffice|Disposition")
+
+
+def _applied_for(text: str) -> bool:
+    """The sentence names the job she applies for (only there is "als <department>" wrong)."""
+    return bool(re.search(r"\bbewerbe\b|\bBewerbung\b|\bStelle\b|\bPosition\b", text))
+
+
+# After "Sehr geehrte ...," the letter goes on in lower case unless its first word is a noun (HQ, 2026-12-13: all five
+# letters began with "Ich"). Only words that are never nouns are lowered; "Sie" and "Ihr..." (the polite form) stay.
+NOT_NOUNS = frozenset("""
+ich mit als seit da durch in im mein meine meinen meiner meinem nach bei gerne gern hiermit über auf für wie was
+während nachdem vor von vom zum zur am an aus sehr besonders schon bereits gerade mehr viele die der das den dem des ein
+eine einen einem einer zwei drei vier fünf sechs sieben acht neun zehn unter dank nun heute wenn weil dass ob um auch
+so mich mir wir uns unser unsere zu als nicht nur bisher zuletzt derzeit aktuell momentan zurzeit damit dadurch
+""".split())
+CONTACT = re.compile(r"^(?:(Frau|Herrn?)\s+)?((?:(?:Dr\.|Prof\.)\s*)*)([A-ZÄÖÜ][\w-]+\s+)*?([A-ZÄÖÜ][\w'-]+)$")
+GENERIC = re.compile(r"damen und herren|guten tag,|hallo", re.I)
+NOT_A_NAME = frozenset("""team personal personalabteilung abteilung recruiting human resources bewerbermanagement service
+hr talent acquisition gmbh personalwesen karriere jobs bewerbung bewerbungen kontakt""".split())
+
+
+def greeting_for(contact: str) -> tuple[str, bool]:
+    """(greeting, by_name_only) for a named contact person; ("", False) when the line names no person."""
+    text = re.sub(r"\s+", " ", str(contact or "")).strip().rstrip(",")
+    match = CONTACT.match(text)
+    if not text or not match or len(text.split()) < 2 and not match.group(1):
+        return "", False
+    names = [word for word in text.split() if word not in {"Frau", "Herr", "Herrn"} and not word.endswith(".")]
+    if not names or any(not re.fullmatch(r"[A-ZÄÖÜ][a-zäöüß']+(?:-[A-ZÄÖÜ][a-zäöüß']+)*", word) or word.casefold() in NOT_A_NAME for word in names):
+        return "", False   # a company ("WM SE"), a department ("Personalabteilung"), or a line that is no person
+    titles = re.sub(r"\s+", " ", match.group(2) or "").strip()
+    surname = match.group(4)
+    if match.group(1):
+        title = f"{titles} " if titles else ""
+        return (f"Sehr geehrte Frau {title}{surname}," if match.group(1) == "Frau"
+                else f"Sehr geehrter Herr {title}{surname},"), False
+    return f"Guten Tag {text},", True
+
+
+def repair(letter: dict[str, Any], manifest: Mapping[str, Any]) -> list[str]:
+    """Wording faults repaired in the text, each listed as an info note; none of them ends a job (HQ, 2026-12-12)."""
+    fixes = []
+    contact = str((letter.get("recipient") or {}).get("contact") or "")
+    greeting = str(letter.get("greeting") or "")
+    wanted_greeting, name_only = greeting_for(contact)
+    if wanted_greeting and (not greeting or GENERIC.search(greeting)):
+        letter["greeting"] = wanted_greeting
+        fixes.append(f"Anrede an die genannte Person: \u201e{wanted_greeting}\u201c"
+                     + (" (die Anzeige nennt nur den Namen, ohne Frau oder Herr)" if name_only else ""))
+    paragraphs = [str(item) for item in letter.get("paragraphs") or []]
+    if paragraphs and str(letter.get("greeting") or "").rstrip().endswith(","):
+        first = re.match(r"\s*([A-ZÄÖÜ][a-zäöüß]*)\b", paragraphs[0])
+        if first and first.group(1).casefold() in NOT_NOUNS and not GREETING.match(paragraphs[0].strip()):
+            word = first.group(1)
+            paragraphs[0] = paragraphs[0][:first.start(1)] + word[0].lower() + word[1:] + paragraphs[0][first.end(1):]
+            letter["paragraphs"] = paragraphs
+            fixes.append(f"Nach der Anrede klein: \u201e{word[0].lower() + word[1:]}\u201c")
+    title = clean_title(str(manifest.get("title") or ""))
+    subject = str(letter.get("subject") or "")
+    wanted, have = _words(title), _words(subject)
+    found = {word for word in wanted if any(other.startswith(word[:7]) or word.startswith(other[:7]) for other in have)}
+    if not subject.startswith("Bewerbung") or (wanted and len(found) < max(1, len(wanted) // 2)):
+        letter["subject"] = f"Bewerbung als {title}" if title else (subject or "Bewerbung")
+        fixes.append(f"Betreff ersetzt: \u201e{letter['subject']}\u201c")
+    # Only the department itself as the role: "als Marketing" (end, comma, "bei ..."), not "als Marketing Managerin".
+    department = re.compile(rf"\bals ({DEPARTMENTS})(?=\s*(?:$|[,.;:!?)]|(?:bei|in|im|f(?:ü|ue)r|zu|zum|zur|und|an|ab)\b))")
+
+    def role(text: str) -> str:
+        new = department.sub(lambda match: "im " + match.group(1), text)
+        if new != text:
+            fixes.append(f"\u201eals {department.search(text).group(1)}\u201c als \u201eim ...\u201c geschrieben")
+        return new
+
+    letter["subject"] = role(str(letter.get("subject") or ""))
+    paragraphs = [str(item) for item in letter.get("paragraphs") or []]
+    for number, text in enumerate(paragraphs):
+        parts = sentences(text)
+        changed = [role(part) if _applied_for(part) else part for part in parts]
+        new = " ".join(changed)
+        bracket = re.compile(r"\s*\(\s*(?:\d{1,2}[./])?(\d{4})\s*[\u2013\-]\s*(?:\d{1,2}[./])?(\d{4}|heute)\s*\)")
+        if bracket.search(new):
+            new = bracket.sub(lambda match: f" von {match.group(1)} bis {match.group(2)}" if match.group(2) != "heute"
+                              else f" seit {match.group(1)}", new)
+            fixes.append(f"Absatz {number + 1}: Jahreszahlen in Klammern als Text geschrieben")
+        if re.search(r"\bDeshalb bewerbe ich mich\b", new):
+            new = re.sub(r"\bDeshalb bewerbe ich mich\b", "Ich bewerbe mich", new)
+            fixes.append(f"Absatz {number + 1}: \u201eDeshalb bewerbe ich mich\u201c ersetzt")
+        if len(sentences(new)) > 3:
+            fixes.append(f"Absatz {number + 1} hat {len(sentences(new))} S\u00e4tze (h\u00f6chstens drei empfohlen)")
+        paragraphs[number] = new
+    letter["paragraphs"] = paragraphs
+    return fixes
+
+
+def hard_stops(letter: Mapping[str, Any], manifest: Mapping[str, Any]) -> list[str]:
+    """Form only: one greeting, the right employer, about one page, no text about the task. A second session gets
+    them as a note; what is still wrong after it becomes a note that holds the upload, never a FAILED job."""
+    problems = []
+    paragraphs = [str(item) for item in letter.get("paragraphs") or []]
+    if not paragraphs:
+        problems.append("the letter has no paragraphs")
+    greeting = str(letter.get("greeting") or "")
+    if not GREETING.search(greeting):
+        problems.append("the greeting line is missing")
+    for number, text in enumerate([*paragraphs, str(letter.get("closing") or "")], 1):
+        if GREETING.search(text):
+            problems.append(f"a second greeting stands in paragraph {number}")
+    recipient = letter.get("recipient") or {}
+    employer = str(manifest.get("employer") or "")
+    if employer and not (_words(employer) & _words(str(recipient.get("company") or ""))):
+        problems.append(f"the recipient is not the employer of the ad ({employer})")
+    if letter_words(letter) > MAX_WORDS:
+        problems.append(f"the letter has {letter_words(letter)} words and runs onto a second page (at most {MAX_WORDS})")
+    for text in [str(letter.get("subject") or ""), greeting, *paragraphs, str(letter.get("closing") or "")]:
+        found = META.search(text)
+        if found:
+            problems.append(f"text about the task: '{found.group(0)}'")
+    return problems
+
+
+def _anchor(letter: Mapping[str, Any], problem: str) -> str:
+    """A sentence of the letter the person can find for a problem the program could not repair."""
+    if "recipient" in problem:
+        return str((letter.get("recipient") or {}).get("company") or letter.get("subject") or "Empf\u00e4nger")
+    paragraphs = [str(item) for item in letter.get("paragraphs") or []]
+    match = re.search(r"paragraph (\d+)", problem)
+    if match and paragraphs and int(match.group(1)) <= len(paragraphs):
+        return sentences(paragraphs[int(match.group(1)) - 1])[0]
+    found = next((text for text in paragraphs if META.search(text)), "") if "task" in problem else ""
+    return found or (sentences(paragraphs[0])[0] if paragraphs else str(letter.get("subject") or "Anschreiben"))
+
+
+def open_fields(letter: Mapping[str, Any]) -> list[str]:
+    text = " ".join([*map(str, letter.get("paragraphs") or []), str(letter.get("closing") or "")])
+    return sorted({match.group(0) for match in FIELD.finditer(text)})
+
+
+# ------------------------------------------------------------------------------------------------------ the letter
+
+
+def build_letter(folder: Path, config, letter: Mapping[str, Any], manifest: Mapping[str, Any],
+                 generation_date: date | None = None) -> str:
+    """The DOCX from the person's letter template (her letterhead, the recipient table, the date); returns its name."""
+    letter = clean_text(dict(letter))
+    from lxml import etree
+    from . import applications as ap
+    docs = Path(config.job_documents_dir)
+    templates = sorted(docs.glob("Anschreiben*.docx"), key=lambda path: (len(path.stem), path.name.casefold()))
+    if not templates:
+        raise WriterProblem("form", "The letter template (Job App Docs/Anschreiben_<Name>.docx) is missing.")
+    template = templates[0]
+    stem = str(getattr(config, "applicant_file_stem", "") or "").strip() or template.stem.removeprefix("Anschreiben_")
+    name = f"Anschreiben_{stem}_{ap._slug(str(manifest.get('employer') or ''), maximum=36)}.docx"
+    target_path = Path(folder) / name
+    output = Path(folder) / f".{name}.{os.getpid()}.tmp.docx"
+    paragraphs = [str(item) for item in letter.get("paragraphs") or []]
+    profile = _yaml(Path(config.applicant_profile_path))
+    when = generation_date or date.today()
+    with zipfile.ZipFile(template, "r") as source:
+        root = etree.fromstring(source.read("word/document.xml"))
+        body = root.find("w:body", namespaces=ap.NS)
+        items = body.findall("w:p", namespaces=ap.NS)
+        subject = ap._find_paragraph(items, lambda value: "Bewerbung als" in value, "subject")
+        greeting = ap._find_paragraph(items, lambda value: value.startswith("Sehr geehrt"), "greeting")
+        closing = ap._find_paragraph(items, lambda value: value.startswith("Aktuell bin ich")
+                                     or value.startswith("Einen möglichen Starttermin"), "closing")
+        start, end = items.index(greeting), items.index(closing)
+        slots = [item for item in items[start + 1:end] if ap._paragraph_text(item).strip()]
+        if not slots:
+            raise WriterProblem("form", "The letter template has no paragraph slots between greeting and closing.")
+        ap._set_paragraph_text(subject, str(letter.get("subject") or ""))
+        ap._set_paragraph_text(greeting, str(letter.get("greeting") or "Sehr geehrte Damen und Herren,"))
+        for number, text in enumerate(paragraphs):
+            if number < len(slots):
+                ap._set_paragraph_text(slots[number], text)
+            else:
+                new = __import__("copy").deepcopy(slots[-1])
+                slots[-1].addnext(new)
+                slots.append(new)
+                ap._set_paragraph_text(new, text)
+        for extra in slots[len(paragraphs):]:
+            body.remove(extra)
+        ap._set_paragraph_text(closing, str(letter.get("closing") or ""))
+        signoff = str(letter.get("signoff") or "").strip()
+        if signoff:
+            for item in body.findall("w:p", namespaces=ap.NS):
+                if ap._paragraph_text(item).strip().startswith("Mit freundlichen"):
+                    ap._set_paragraph_text(item, signoff)
+                    break
+        recipient = letter.get("recipient") or {}
+        extra = [str(recipient.get(key) or "").strip() for key in ("contact", "street")]
+        ap._set_recipient_and_date(body, str(recipient.get("company") or manifest.get("employer") or ""),
+                                   str(recipient.get("city") or manifest.get("location") or ""), when,
+                                   [line for line in extra if line])
+        city = str(profile.get("city") or "").strip()
+        if city:
+            for item in body.xpath("./w:tbl[1]/w:tr[1]/w:tc//w:p", namespaces=ap.NS):
+                text = ap._paragraph_text(item)
+                if re.fullmatch(r"\s*\d{2}\.\d{2}\.\d{4}\s*", text):
+                    ap._set_paragraph_text(item, f"{city}, {text.strip()}")
+                    break
+        # The line comes from the attachment index, not from the model (Farzad, 2026-12-13): the CV and the labels of
+        # the person's confirmed files.
+        ad = ""
+        for name in ("stellenanzeige.txt",):
+            try:
+                ad = (folder / name).read_text(encoding="utf-8")
+            except OSError:
+                pass
+        names = ["Lebenslauf", *anlagen_names(config, ad)] if anlagen_names(config, ad) else \
+            [str(item) for item in letter.get("attachments") or [] if str(item).strip()]
+        if names:
+            ap._add_attachments_line(body, "Anlagen: " + ", ".join(names))
+        patched = etree.tostring(root, xml_declaration=True, encoding="UTF-8", standalone=True)
+        with zipfile.ZipFile(output, "w") as target:
+            for info in source.infolist():
+                target.writestr(info, patched if info.filename == "word/document.xml" else source.read(info.filename))
+    final = place(output, target_path)
+    previous = str(manifest.get("cover_letter") or "")
+    if previous and previous != final.name and previous.startswith("Anschreiben"):
+        try:
+            (Path(folder) / previous).unlink()    # an earlier letter under another name, best effort
+        except OSError:
+            pass
+    hook = {"intro": paragraphs[0] if paragraphs else "", "company_paragraph": " ".join(paragraphs[1:]),
+            "source": "agent", "letter_reason": ""}
+    write_json(Path(folder) / "hook.json", hook)
+    return final.name
+
+
+# ------------------------------------------------------------------------------------------------------ the CV
+
+
+def apply_cv(folder: Path, config, changes: Mapping[str, Any], manifest: Mapping[str, Any],
+             out: Path | None = None) -> dict[str, Any]:
+    """Order and wording of her family CV's own lines; never a new line. Builds the package's CV DOCX."""
+    changes = clean_text(dict(changes))
+    from . import cvbuild
+    from .cvdata import load_cv_data
+    family = str(manifest.get("primary_cv_family") or "")[:3] or "B01"
+    profile = _yaml(Path(config.applicant_profile_path))
+    bank = _yaml(Path(config.answer_bank_path))
+    tier2 = [str(item) for item in bank.get("tier2_skills") or []] if isinstance(bank, Mapping) else []
+    cv_data = load_cv_data(config.cv_data_path, tier2_skills=tier2, profile=profile)
+    path = Path(config.cv_selection_dir) / f"{family}.yaml"
+    selection = cvbuild.load_selection(path, cv_data)
+    applied, skipped = [], []
+    stations = {str(item.get("id")): item for item in selection.get("stations") or []}
+    known = __import__("jobfilter.cvdata", fromlist=["stations"]).stations(cv_data)
+    for station_id, order in dict(changes.get("bullet_order") or {}).items():
+        item = stations.get(str(station_id))
+        if not item:
+            skipped.append(f"order of {station_id}: no such station")
+            continue
+        lines = list(item.get("bullets") if item.get("bullets") is not None else known[str(station_id)].get("description") or [])
+        try:
+            order = [int(index) for index in order]
+        except (TypeError, ValueError):
+            skipped.append(f"order of {station_id}: not a list of numbers")
+            continue
+        if sorted(order) != list(range(len(lines))):
+            skipped.append(f"order of {station_id}: must name each of its {len(lines)} lines once")
+            continue
+        if order != list(range(len(lines))):
+            item["bullets"] = [lines[index] for index in order]
+            applied.append({"kind": "order", "where": station_id, "text": f"lines in the order {order}"})
+    wanted = [str(name).casefold() for name in changes.get("competency_order") or []]
+    competencies = list(selection.get("competencies") or [])
+    if wanted and competencies:
+        ranked = sorted(competencies, key=lambda item: wanted.index(str(item.get("name")).casefold())
+                        if str(item.get("name")).casefold() in wanted else len(wanted))
+        if ranked != competencies:
+            selection["competencies"] = ranked
+            applied.append({"kind": "order", "where": "competencies", "text": ", ".join(str(item.get("name")) for item in ranked)})
+    for change in changes.get("replacements") or []:
+        where, old, new = str(change.get("where") or ""), str(change.get("from") or ""), str(change.get("to") or "")
+        if not old or not new or old == new:
+            continue
+        done = False
+        if where == "profile" and old in str(selection.get("profile") or ""):
+            selection["profile"] = str(selection["profile"]).replace(old, new, 1)
+            done = True
+        elif where == "competencies":
+            for item in selection.get("competencies") or []:
+                for key in ("name", "details"):
+                    if old in str(item.get(key) or ""):
+                        item[key] = str(item[key]).replace(old, new, 1)
+                        done = True
+                        break
+                if done:
+                    break
+        elif where in stations:
+            item = stations[where]
+            lines = list(item.get("bullets") if item.get("bullets") is not None else known[where].get("description") or [])
+            for number, line in enumerate(lines):
+                if old in line:
+                    lines[number] = line.replace(old, new, 1)
+                    item["bullets"] = lines
+                    done = True
+                    break
+        (applied if done else skipped).append({"kind": "wording", "where": where, "text": f"{old} -> {new}",
+                                               "reason": str(change.get("reason") or "")} if done
+                                              else f"wording in {where}: '{old}' is not in that line")
+    new_profile = str(changes.get("profile") or "").strip()
+    if new_profile and new_profile != str(selection.get("profile") or "").strip():
+        selection["profile"] = new_profile
+        applied.append({"kind": "profile", "where": "profile", "text": new_profile})
+    content = cvbuild.cv_content(cv_data, selection, profile)
+    target = Path(folder) / str(manifest.get("selected_cv") or f"Lebenslauf_{family}.docx")
+    temporary = target.with_name(f".{target.stem}.{os.getpid()}.tmp.docx")
+    cvbuild.render_docx(content, temporary, base_dir=Path(config.cv_selection_dir))
+    try:
+        temporary.with_suffix(".txt").unlink()
+    except OSError:
+        pass
+    final = place(temporary, target)
+    record = {"applied": applied, "skipped": skipped, "cv_file": final.name}
+    write_json(Path(out or current_out(folder) or Path(folder) / OUT) / "cv_applied.json", record)
+    return record
+
+
+# ------------------------------------------------------------------------------------------------------ review
+
+
+def latest(out: Path, name: str) -> Path:
+    """The newest of name, name_2, ... (a locked file is kept and the next version gets a new name)."""
+    stem, suffix = Path(name).stem, Path(name).suffix
+    versions = [path for path in Path(out).glob(f"{stem}*{suffix}")
+                if path.name == name or re.fullmatch(rf"{re.escape(stem)}_\d+{re.escape(suffix)}", path.name)]
+    return max(versions, key=lambda path: (path.stat().st_mtime_ns, path.name)) if versions else Path(out) / name
+
+
+def _review_path(folder: Path) -> Path:
+    return latest(current_out(folder) or Path(folder) / OUT, "review.json")
+
+
+def load_review(folder: Path) -> dict[str, Any]:
+    try:
+        return json.loads(_review_path(folder).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def save_review(folder: Path, review: Mapping[str, Any], out: Path | None = None) -> None:
+    write_json(latest(Path(out), "review.json") if out else _review_path(folder), review)
+
+
+def make_review(out: Path, outputs: Mapping[str, Any], fixes: Sequence[str], record: Mapping[str, Any],
+                cv: Mapping[str, Any]) -> dict[str, Any]:
+    letter = outputs.get("letter") or {}
+    notes_in = outputs.get("notes") or {}
+    notes = []
+    for item in notes_in.get("notes") or []:
+        sentence = str(item.get("sentence") or "").strip()
+        program = str(item.get("reason") or "").startswith(("Bitte pr\u00fcfen: ", "Vom Programm korrigiert: "))
+        if sentence or (program and item.get("kind") == "info"):
+            note = {"where": str(item.get("where") or ""), "sentence": sentence,
+                    "reason": str(item.get("reason") or ""), "decision": "",
+                    "kind": "info" if str(item.get("kind") or "").casefold() == "info" else "decide"}
+            if not program:
+                note["kind"] = note_kind(note)
+            notes.append(note)
+    count = len(letter.get("paragraphs") or [])
+    if not 3 <= count <= 4:
+        notes.append({"where": "letter", "sentence": "", "decision": "", "kind": "info",
+                      "reason": f"The letter has {count} paragraphs; the rules ask for three or four."})
+    review = {"notes": notes, "questions": [str(item) for item in notes_in.get("questions") or []],
+              "fixes": list(fixes), "fields": open_fields(letter), "cv": dict(cv), "run": dict(record),
+              "keywords": (outputs.get("keywords") or {}).get("requirements") or []}
+    save_review(out, review, out)
+    return review
+
+
+_LEARN = re.compile(r"\b(möchte|will|würde)\b[^.]{0,80}\b(aneignen|lernen|erlernen|einarbeiten|vertiefen|übernehmen|"
+                    r"kennenlernen|ausbauen|erweitern|einbringen|anwenden|einsetzen)\b", re.IGNORECASE)
+_LEVEL = re.compile(r"\b(?:A1|A2|B1|B2|C1|C2|Muttersprache|muttersprachlich)\b")
+
+
+def note_kind(note: Mapping[str, Any]) -> str:
+    """"decide": a statement about the person that is not word for word in her files and changes what is claimed;
+    "info": everything else. Claude sets the kind; three cases are info whatever it set, because they claim nothing
+    new: a sentence written as something to learn or take on, the language level as in the profile (the app checks
+    the level against the profile when it builds the brief), and a sentence that only carries an open field such as
+    [Gehaltsvorstellung] (the field itself holds the upload)."""
+    sentence = str(note.get("sentence") or "")
+    if not sentence or str(note.get("kind") or "") == "info":
+        return "info"
+    if _LEARN.search(sentence) or FIELD.search(sentence):
+        return "info"
+    if _LEVEL.search(sentence) and not re.search(r"\b(verhandlungssicher|fließend|perfekt)\b", sentence, re.IGNORECASE):
+        return "info"
+    return "decide"
+
+
+def marks(folder: Path) -> list[dict[str, str]]:
+    """The letter's open marks (the extension shows them as "letter has open marks"): undecided "decide" notes and
+    open fields such as [Gehaltsvorstellung]. Only these hold the upload; "info" notes never do."""
+    review = load_review(folder)
+    if not review:
+        return []
+    items = [{"kind": "decide", "text": note["sentence"], "reason": note.get("reason", "")}
+             for note in review.get("notes") or []
+             if note.get("sentence") and not note.get("decision") and (note.get("kind") or note_kind(note)) == "decide"]
+    items += [{"kind": "field", "text": field, "reason": "fill before upload"} for field in review.get("fields") or []]
+    return items
+
+
+def open_items(folder: Path) -> list[str]:
+    return [f"{'sentence' if item['kind'] == 'decide' else 'field'}: {item['text'][:80]}" for item in marks(folder)]
+
+
+def hold(folder: Path) -> dict[str, object]:
+    items = marks(folder)
+    if not items:
+        return {}
+    sentences = sum(1 for item in items if item["kind"] == "decide")
+    fields = [item["text"] for item in items if item["kind"] == "field"]
+    parts = ([f"{sentences} sentence(s) to decide"] if sentences else []) + ([f"fill {', '.join(fields)}"] if fields else [])
+    return {"letter_hold": True, "writer_open": len(items), "writer_marks": items,
+            "writer_reason": "Letter has open marks: " + " and ".join(parts) + " in the jobfilter letter window."}
+
+
+def current_letter(folder: Path) -> dict[str, Any]:
+    try:
+        return json.loads(latest(current_out(folder) or Path(folder) / OUT, "letter.json").read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        return {}
+
+
+def save_letter_json(out: Path, letter: Mapping[str, Any]) -> None:
+    write_json(latest(Path(out), "letter.json"), clean_text(dict(letter)))
+
+
+def decide(folder: Path, config, index: int, decision: str, manifest: Mapping[str, Any]) -> dict[str, Any]:
+    """"True, keep" or "Remove" for one note. Remove takes the sentence out of the letter and builds it again."""
+    if decision not in {"keep", "remove"}:
+        raise ValueError("decision must be keep or remove")
+    out = current_out(folder)
+    if out is None:
+        raise ValueError("This package has no letter written by Claude.")
+    review = load_review(folder)
+    notes = review.get("notes") or []
+    if not 0 <= index < len(notes):
+        raise ValueError("No such note.")
+    note = notes[index]
+    note["decision"] = decision
+    if decision == "remove" and note.get("sentence"):
+        letter = current_letter(folder)
+        sentence = note["sentence"]
+        found = False
+        paragraphs = []
+        for text in letter.get("paragraphs") or []:
+            if sentence in text:
+                text = " ".join(text.replace(sentence, " ").split())
+                found = True
+            if text.strip():
+                paragraphs.append(text)
+        if found:
+            letter["paragraphs"] = paragraphs
+            save_letter_json(out, letter)
+            review["cover_letter"] = build_letter(folder, config, letter, manifest)
+            review["fields"] = open_fields(letter)
+        else:
+            note["reason"] += " (The sentence is in the CV, not in the letter: change it in the CV window.)"
+    save_review(folder, review, out)
+    return review
+
+
+def save_edit(folder: Path, config, text: str, manifest: Mapping[str, Any]) -> dict[str, Any]:
+    """The person's own edit of the letter's paragraphs (blank lines between paragraphs; the last one is the
+    closing). Notes whose sentence is gone count as decided."""
+    blocks = [" ".join(block.split()) for block in re.split(r"\n\s*\n", str(text or "")) if block.strip()]
+    if len(blocks) < 2:
+        raise ValueError("Write at least one paragraph and the closing, separated by an empty line.")
+    out = current_out(folder)
+    if out is None:
+        raise ValueError("This package has no letter written by Claude.")
+    letter = current_letter(folder)
+    letter["paragraphs"], letter["closing"] = blocks[:-1], blocks[-1]
+    problems = [problem for problem in hard_stops(letter, manifest) if "recipient" not in problem]
+    if problems:
+        raise ValueError("Not saved: " + "; ".join(problems))
+    save_letter_json(out, letter)
+    name = build_letter(folder, config, letter, manifest)
+    review = load_review(folder)
+    review["cover_letter"] = name
+    joined = " ".join(blocks)
+    for note in review.get("notes") or []:
+        if note.get("sentence") and not note.get("decision") and note["sentence"] not in joined:
+            note["decision"] = "edited"
+    review["fields"] = open_fields(letter)
+    save_review(folder, review, out)
+    return review
+
+
+# ------------------------------------------------------------------------------------------------------ one letter
+
+
+def write(folder: Path, config, manifest: Mapping[str, Any], *, note: str = "",
+          runner: Callable[..., Any] = subprocess.run) -> dict[str, Any]:
+    """Inputs, one session (a second one when a hard stop is hit), the letter and CV DOCX, the review.
+    Returns {"cover_letter", "review", "run"}. Raises WriterProblem."""
+    folder = Path(folder)
+    executable = ready(runner)
+    run = new_run(folder)
+    prepare(folder, config, note, run)
+    record = run_session(folder, config, runner, executable, run)
+    outputs = read_outputs(run)
+    letter = outputs["letter"]
+    fixes = normalise(letter) + repair(letter, manifest)
+    problems = hard_stops(letter, manifest)
+    if problems:
+        second = "Die erste Fassung hatte diese Formfehler; schreibe sie ohne sie: " + "; ".join(problems)
+        first_run, first_outputs, first_letter, first_fixes = run, outputs, letter, fixes
+        run = new_run(folder)
+        prepare(folder, config, (note + "\n" if note else "") + second, run)
+        first = record
+        try:
+            record = run_session(folder, config, runner, executable, run, attempt=2)
+            record["first_try"] = {"seconds": first.get("seconds"), "usage": first.get("usage"), "problems": problems}
+            write_json(run / "run.json", record)
+            outputs = read_outputs(run)
+            letter = outputs["letter"]
+            fixes = normalise(letter) + repair(letter, manifest)
+        except WriterProblem as problem:
+            if problem.kind in {"unavailable", "knockout", "needs_ad"}:
+                raise
+            # The second session failed: the first letter is kept, with its problems as notes.
+            run, outputs, letter, fixes, record = first_run, first_outputs, first_letter, first_fixes, first
+        problems = hard_stops(letter, manifest)
+        if "the letter has no paragraphs" in problems:
+            raise WriterProblem("failed", "Claude wrote no letter text twice.")
+    outputs.setdefault("notes", {})
+    outputs["notes"] = {**(outputs.get("notes") or {}), "notes": [
+        *((outputs.get("notes") or {}).get("notes") or []),
+        *({"kind": "decide", "where": "letter", "sentence": _anchor(letter, problem), "reason": "Bitte pr\u00fcfen: " + problem}
+          for problem in problems),
+        *({"kind": "info", "where": "letter", "sentence": "", "reason": "Vom Programm korrigiert: " + fix}
+          for fix in fixes if "\u2014" not in fix)]}
+    save_letter_json(run, letter)
+    name = build_letter(folder, config, letter, manifest)
+    cv = apply_cv(folder, config, outputs.get("cv_changes") or {}, manifest, run)
+    review = make_review(run, outputs, fixes, record, cv)
+    # Only now is this run the current one: until here the last good letter and its review stay in force.
+    write_json(run / DONE, {"time": time.strftime("%Y-%m-%dT%H:%M:%S"), "cover_letter": name, "cv": cv.get("cv_file")})
+    cleanup_runs(folder)
+    try:
+        review["open_points_added"] = add_open_points(Path(config.job_documents_dir).resolve().parent, manifest,
+                                                      review.get("questions") or [])
+    except OSError:
+        review["open_points_added"] = 0
+    return {"cover_letter": name, "cv_file": cv.get("cv_file"), "review": review, "run": record, "out": str(run)}
+
+
+def save_pasted_ad(folder: Path, text: str) -> None:
+    cleaned = str(text or "").strip()
+    if employer_words(clean_ad(cleaned)) < 60:
+        raise ValueError("Paste the whole ad text (at least a few sentences of the employer's own text).")
+    write_text(Path(folder) / IN / "ad_pasted.txt", cleaned)

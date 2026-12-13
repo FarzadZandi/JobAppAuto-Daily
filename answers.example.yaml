@@ -1,0 +1,43 @@
+# Copy to Job App Docs/antworten.yaml. This file contains examples only.
+facts:
+  notice_period: {de: "", en: ""}
+  start_date: {de: "", en: ""}
+  salary: {de: "", en: ""}
+  relocation: {de: "", en: ""}
+  travel_willingness: {de: "", en: ""}
+  driving_licence: {de: "", en: ""}
+  work_authorisation_text: {de: "", en: ""}
+  other_languages: {de: "", en: ""}
+# tools: one entry per tool the person applied (T1), filled in stage 11; empty until then. Never copy a tool from an
+# example: a tool listed here counts as the person's own.
+# - name: <tool>
+#   aliases: [<other spelling>]
+#   years: ""
+#   level: ""
+#   category: ""
+#   example: {de: "", en: ""}
+tools: []
+# Names of tools that are basic knowledge only, never proof of experience.
+tier2_skills: []
+# Evidence checker (used when Job App Docs/nachweise.yaml exists):
+# allow_list: phrases you declare true wherever they appear, so the checker never blocks them
+# (for example a project name or "Industrie 4.0"). Keep it short: every entry skips the fact check.
+allow_list: []
+# forbidden_phrases: phrases that are never printed in a letter, answer or CV (for example "Führungserfahrung").
+forbidden_phrases: []
+not_used:
+  templates:
+    de: "Ich habe {tool} bisher nicht eingesetzt. Vergleichbare, von mir verwendete Werkzeuge: {comparables}."
+    en: "I have not used {tool}. Comparable tools I have used: {comparables}."
+  # Set these mappings yourself; jobfilter never guesses a category.
+  tool_categories: {}
+ratings: []
+# - area: programming and integration
+#   value: 4
+#   scale: [1, 5]
+saved: []
+# - pattern: "Why are you interested in this role\\?"
+#   answer: {de: "", en: "Approved reusable answer."}
+#   scope: any employer
+#   employer: ""
+ignore: []

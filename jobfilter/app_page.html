@@ -1,0 +1,1721 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="jobfilter-app" content="1">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#1a1f26">
+<link rel="icon" href="/favicon.ico" sizes="any">
+<link rel="apple-touch-icon" href="/app-icon.png">
+<link rel="manifest" href="/manifest.webmanifest">
+<title>jobfilter</title>
+<style>
+:root { color-scheme: light dark; --bg:#f6f7f9; --card:#fff; --ink:#17202a; --muted:#667085; --line:#d9dee5; --accent:#1f6feb; --ok:#1e8e4f; --warn:#b26a00; --bad:#c62828; }
+@media (prefers-color-scheme: dark) { :root { --bg:#111418; --card:#1a1f26; --ink:#e7eaee; --muted:#9aa4b2; --line:#303844; --accent:#4c8dff; --ok:#4cc38a; --warn:#e0a13a; --bad:#ff6b6b; } }
+* { box-sizing: border-box; }
+body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.5 system-ui,"Segoe UI",sans-serif; }
+main { max-width: 980px; margin: 0 auto; padding: 24px 18px 80px; }
+h1 { font-size: 22px; margin: 0 0 4px; } h2 { font-size: 17px; margin: 0 0 8px; }
+.sub { color: var(--muted); margin: 0 0 18px; }
+.card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:18px; margin:14px 0; }
+.step { display:inline-grid; place-items:center; width:26px; height:26px; border-radius:50%; background:var(--accent); color:#fff; font-weight:700; margin-right:8px; font-size:14px; }
+.row { display:flex; gap:10px; flex-wrap:wrap; align-items:center; margin:10px 0; }
+[hidden] { display:none !important; }
+.adtext { white-space:pre-wrap; max-height:320px; overflow:auto; font-size:13px; line-height:1.45; padding:8px 10px; border:1px solid var(--line, #333); border-radius:8px; }
+button { font:inherit; padding:8px 14px; border-radius:8px; border:1px solid var(--line); background:transparent; color:inherit; cursor:pointer; }
+button.primary { background:var(--accent); border-color:var(--accent); color:#fff; font-weight:600; }
+button.confirm { background:var(--ok); border-color:var(--ok); color:#fff; font-weight:700; }
+button:disabled { opacity:.5; cursor:default; }
+input[type=number] { width:84px; font:inherit; padding:7px; border:1px solid var(--line); border-radius:8px; background:transparent; color:inherit; }
+input[type=text] { min-width:220px; font:inherit; padding:7px; border:1px solid var(--line); border-radius:8px; background:transparent; color:inherit; }
+textarea { width:100%; min-height:110px; font:13px/1.4 ui-monospace,Consolas,monospace; padding:10px; border:1px solid var(--line); border-radius:8px; background:transparent; color:inherit; }
+.hint { color:var(--muted); font-size:13.5px; margin:6px 0; }
+.note { border-left:4px solid var(--warn); padding:6px 12px; margin:10px 0; color:var(--muted); }
+.mark { margin:8px 0; padding-top:6px; border-top:1px solid var(--line, #ddd); }
+.paste textarea { width:100%; min-height:140px; }
+.note.info { border-left-color:var(--ok); } .note.needs, .note.error { border-left-color:var(--bad); } .note b { color:var(--ink); display:block; }
+details { margin-top:10px; } summary { cursor:pointer; }
+code { font:13px ui-monospace,Consolas,monospace; background:rgba(127,127,127,.15); padding:1px 5px; border-radius:4px; word-break:break-all; }
+.err { color:var(--bad); white-space:pre-wrap; } .good { color:var(--ok); }
+ol.do { margin:8px 0 8px 20px; padding:0; } ol.do li { margin:6px 0; }
+table { width:100%; border-collapse:collapse; } td { padding:10px 6px; border-top:1px solid var(--line); vertical-align:top; }
+td.t b { display:block; } td.t span { color:var(--muted); font-size:13.5px; }
+.tag { display:inline-block; font-size:12px; padding:2px 8px; border-radius:10px; border:1px solid currentColor; white-space:nowrap; }
+.tag.ok{color:var(--ok)} .tag.warn{color:var(--warn)} .tag.muted{color:var(--muted)} .tag.bad{color:var(--bad)}
+td.a { text-align:right; white-space:nowrap; } td.a button { padding:6px 10px; margin:2px; font-size:13.5px; }
+pre { background:rgba(127,127,127,.12); padding:10px; border-radius:8px; max-height:220px; overflow:auto; font-size:12.5px; white-space:pre-wrap; margin:8px 0 0; }
+dialog { max-width:760px; width:92%; border:1px solid var(--line); border-radius:12px; background:var(--card); color:var(--ink); padding:20px; }
+dialog::backdrop { background:rgba(0,0,0,.45); } dialog .letter { white-space:pre-wrap; margin:12px 0; }
+.spin { display:inline-block; width:14px; height:14px; border:2px solid var(--line); border-top-color:var(--accent); border-radius:50%; animation:s 1s linear infinite; vertical-align:-2px; margin-right:6px; }
+@keyframes s { to { transform:rotate(360deg); } }
+dialog.wide { max-width:1180px; }
+.cvcols { display:grid; grid-template-columns:1fr 1fr; gap:14px; } .cvcols > div { min-width:0; }
+.cvlines { font-size:13px; line-height:1.45; border:1px solid var(--line); border-radius:8px; padding:8px 10px; max-height:46vh; overflow:auto; }
+.cvlines div { white-space:pre-wrap; padding:1px 4px; border-radius:4px; } .cvlines div.new { background:rgba(30,142,79,.16); } .cvlines div.gone { background:rgba(198,40,40,.12); text-decoration:line-through; }
+.cvchange { display:flex; gap:10px; align-items:flex-start; padding:8px 0; border-top:1px solid var(--line); } .cvchange input { margin-top:5px; }
+.cvchange .what { font-size:13.5px; } .cvchange .why { color:var(--muted); font-size:13px; }
+.kw { padding:8px 0; border-top:1px solid var(--line); } .kw .why { color:var(--muted); font-size:13px; }
+.kw form { display:grid; gap:6px; margin:6px 0 0 0; } .kw input[type=text] { width:100%; }
+.pill { display:inline-block; padding:1px 7px; border-radius:9px; border:1px solid var(--line); font-size:12px; margin-right:4px; }
+@media (max-width: 760px) { .cvcols { grid-template-columns:1fr; } }
+</style>
+</head>
+<body>
+<main>
+<h1>jobfilter <button id="quit-app" class="ghost" style="float:right;font-size:.5em" title="Stop the jobfilter app on this computer">Quit jobfilter</button></h1>
+<p class="sub">One run from job search to filled application forms. You only check and submit.</p>
+<div id="extension-health" class="note error"></div>
+<div id="notices"></div>
+<div id="alerts"></div>
+<section class="card" id="today" hidden>
+  <h2>Today <span class="hint" id="today-time"></span></h2>
+  <p class="hint">The last daily run. Each job is asked once: Yes sends it (counted only with the page's confirmation), No skips it for good, Later keeps it here. FOR HER opens each form where it stopped, filled.</p>
+  <div id="today-lists"></div>
+</section>
+
+<section class="card" id="mysearch-card">
+  <h2>My search <button id="ms-open" type="button">Change</button></h2>
+  <p class="hint">What the app looks for in every run. A change counts from the next run; the jobs left out before are judged again then.</p>
+  <div id="ms-summary" class="hint"></div>
+  <form id="ms-form" hidden>
+    <div id="ms-versions"></div>
+    <div class="row"><label>Region (city) <input id="ms-city"></label><label>Radius <input id="ms-radius" type="number" min="0" max="200"> km</label></div>
+    <div class="row"><label>Remote <select id="ms-remote"></select></label><label>Travel <select id="ms-travel"></select></label>
+      <label>Field sales <select id="ms-field_sales"></select></label></div>
+    <div class="row"><label>Staffing agencies <select id="ms-staffing_agencies"></select></label>
+      <label>at most <input id="ms-staffing_agency_cap" type="number" min="0" max="10"> of every 10 jobs <span class="hint">(0 = no limit)</span></label></div>
+    <div class="row"><label>Your level <select id="ms-seniority"></select></label>
+      <label>German <select id="ms-german_level"></select></label><label>English <select id="ms-english_level"></select></label>
+      <label>Salary expectation <input id="ms-salary" placeholder="optional, e.g. 48.000 € brutto"></label></div>
+    <div class="row"><label>Each run: prepared <input id="ms-daily_prepare" type="number" min="1" max="50"></label>
+      <label>automatic <input id="ms-daily_auto" type="number" min="0" max="50"></label>
+      <label>a run every <input id="ms-daily_every_hours" type="number" min="0" max="24"> hours <span class="hint">(at most 4 a day; 0 = by hand)</span></label>
+      <label>Minimum chance <input id="ms-daily_min_chance" type="number" min="0" max="100"></label></div>
+    <label>Fields to avoid (one per line)<textarea id="ms-avoid_fields" rows="3"></textarea></label>
+    <label>Employers to skip (one per line)<textarea id="ms-skip_employers" rows="3"></textarea></label>
+    <h3>Your attachments</h3>
+    <div id="ms-attach-explain" class="hint"></div>
+    <div id="ms-attachments"></div>
+    <div class="row"><button id="ms-attach-confirm" type="button">Confirm this list</button>
+      <span class="hint" id="ms-attach-result"></span></div>
+    <div class="row"><button id="ms-save" type="button">Save</button><span class="hint" id="ms-result"></span></div>
+  </form>
+</section>
+
+<section class="card">
+  <h2><span class="step">1</span>Prepare</h2>
+  <p class="hint">Prepare searches and scores ads, creates packages, selects each CV, builds its PDF, and updates the form data. Cover letters are written only when you press Apply next. It can run in the background.</p>
+  <div class="row">
+    <label>Check at most <input id="ads" type="number" min="0" value="150"> ads <span class="hint">(0 = all)</span></label>
+    <label>and create <input id="limit" type="number" min="1" max="50" value="10"> new packages</label>
+  </div>
+  <div class="row">
+    <button id="prepare" class="primary">Prepare</button>
+    <button id="auto">Run everything</button>
+    <button id="schedule-prepare">Prepare every night at 03:00</button>
+  </div>
+</section>
+
+<section class="card">
+  <h2>Setup check</h2>
+  <p class="hint">Checks documents, profile, Word, Claude and the extension export without using model tokens.</p>
+  <button id="doctor">Check setup</button>
+  <div id="doctor-results"></div>
+</section>
+
+<section class="card" id="answer-bank-card">
+  <h2>Answer bank</h2>
+  <p class="hint">Recurring factual answers stay on this laptop and use zero model tokens. Fill a gap once; jobfilter reuses only the scope you approve.</p>
+  <p class="hint" id="answer-bank-path"></p>
+  <div id="answer-review" hidden></div>
+  <div id="answer-bank-missing"></div>
+  <details><summary>Facts</summary><div id="answer-bank-facts"></div></details>
+  <details><summary>Tools and comparable categories</summary><div id="answer-bank-tools"></div></details>
+  <details><summary>Ratings</summary><div id="answer-bank-ratings"></div></details>
+  <details><summary>Saved answers</summary><div id="answer-bank-saved"></div></details>
+  <div id="answer-bank-pending"></div>
+  <details><summary id="answer-bank-learned-title">Learned from submitted forms</summary>
+    <p class="hint">Filled for your review when a new question is very similar; shown as a suggestion when it is only somewhat similar. Learned only when you record an application as submitted.</p>
+    <div id="answer-bank-learned"></div></details>
+</section>
+
+<section class="card">
+  <h2>Add job links</h2>
+  <p class="hint">Paste one URL per line, <code>Title | URL</code>, or a Markdown job-alert link. Job boards are never fetched. Links that cannot be matched safely wait for the advertisement text below.</p>
+  <textarea id="link-text" placeholder="[Job: Title | XING Jobs](https://www.xing.com/jobs/...)"></textarea>
+  <div class="row"><button id="add-links" class="primary">Add and check links</button><button id="retry-links">Retry failed links</button></div>
+  <div id="manual-pending"></div>
+</section>
+
+<section class="card">
+  <h2><span class="step">2</span>Cover letters</h2>
+  <p class="hint" id="writer-line"></p>
+  <div id="claude-box" class="note" hidden>
+    <div class="row"><span id="claude-status"></span><button id="claude-check">Check Claude</button></div>
+    <ol id="claude-steps" class="do" hidden>
+      <li>Open <span id="terminal-name">PowerShell</span> (no administrator rights needed) and run <code id="install-cmd"></code> <button class="copy" data-for="install-cmd">Copy</button></li>
+      <li>Then run <code id="login-cmd"></code> <button class="copy" data-for="login-cmd">Copy</button> Your browser opens: sign in with your Claude account. The terminal then says that the login worked.</li>
+      <li>Click "Check Claude". jobfilter finds Claude by itself; no restart needed.</li>
+    </ol>
+  </div>
+  <div id="hooks-none" class="hint">No package is waiting for a cover letter.</div>
+  <div id="hooks-todo" hidden>
+    <p><b id="hooks-count"></b> The opening and the fit paragraph are still missing. The proof paragraphs come from your checked paragraph bank.</p>
+    <div class="row">
+      <button id="write" class="primary">Write letters now</button>
+      <button id="standard">Use the standard text (no AI)</button>
+    </div>
+  </div>
+</section>
+
+<section class="card">
+  <h2><span class="step">3</span>Check and submit</h2>
+  <p class="hint">One form at a time: it opens in Edge and token-free profile data, answer-bank facts, CV and ordinary attachments fill first. Claude and the cover letter start only after you press “Ich bewerbe mich”. Consent boxes, the final check and submitting are yours.</p>
+  <div id="now" class="card note info" hidden>
+    <b>Open now: <span id="now-title"></span></b>
+    <p class="hint" id="now-chance" hidden></p>
+    <p class="hint" id="now-hint">Check it in Edge, tick the consent boxes and submit it there. Then record the result here or in the Edge notification; the next form opens by itself.</p>
+    <div class="row">
+      <button id="now-confirm" class="confirm">Ich bewerbe mich</button>
+      <button id="now-submitted" class="primary">I submitted in Edge, next form</button>
+      <button id="now-not-sent">Next form, not sent yet</button>
+      <button id="now-skip">Skip this job, next</button>
+      <button id="now-later">Later, next</button>
+      <button id="now-again">Open again</button>
+      <button id="now-write-again" hidden>Write again</button>
+      <button id="now-standard-ok" hidden>Use the standard letter anyway</button>
+      <button id="now-letter">Letter</button>
+      <button id="now-cv">CV changes</button>
+      <button id="now-ats" hidden>Keywords</button>
+    </div>
+  </div>
+  <div id="stale" class="note" hidden><span id="stale-text"></span> <button id="requeue">Back to the queue</button></div>
+  <div id="title-gated" class="note" hidden>
+    <b id="title-gated-count"></b>
+    <div id="title-gated-list"></div>
+  </div>
+  <div id="prepare-notes" class="note" hidden>
+    <b>Left out by the last Prepare</b> <span class="hint" id="prepare-notes-time"></span>
+    <div id="prepare-notes-list"></div>
+  </div>
+  <div class="row"><button id="apply-next" class="primary" disabled>Apply next</button><span class="hint" id="apply-hint"></span></div>
+  <table id="queue"></table>
+  <div class="row"><button id="tracker">Open application tracker (Excel)</button><span class="hint">Every application with its CV text and letter text. Submitted documents are kept in the folder Bewerbungen\Unterlagen.</span></div>
+  <div class="row"><button id="pdf">Update PDFs and form data</button><span class="hint">Builds missing PDFs, rebuilds those of a CV or letter you changed in Word, and refreshes the form filler. Use it when a form button is greyed out.</span></div>
+</section>
+
+<section class="card" id="task-card" hidden>
+  <h2 id="task-title"></h2>
+  <pre id="task-log"></pre>
+</section>
+</main>
+<footer class="hint" style="max-width:1100px;margin:8px auto 24px;padding:0 18px"><span id="storage"></span><br><span id="usage"></span><br><span id="forms-logged"></span></footer>
+
+<dialog id="dlg">
+  <h2 id="dlg-title"></h2>
+  <p id="dlg-stage" class="note" hidden></p>
+  <p class="hint" id="dlg-meta"></p>
+  <p class="hint" id="dlg-chance" hidden></p>
+  <div id="dlg-marks" class="note" hidden></div>
+  <div id="dlg-paste" class="note needs" hidden></div>
+  <div class="letter" id="dlg-letter"></div>
+  <div id="dlg-writer" hidden>
+    <p class="hint" id="wr-meta"></p>
+    <div id="wr-problem" class="note err" hidden></div>
+    <div id="wr-paste" hidden>
+      <label><b>Paste the ad's text</b> (open the ad, select all its text, copy, paste here)<textarea id="wr-ad" rows="8"></textarea></label>
+      <div class="row"><button id="wr-ad-send" class="primary">Use this ad text and write</button></div>
+    </div>
+    <div id="wr-fields" class="note" hidden></div>
+    <h3 id="wr-notes-title" hidden>Please decide: is this true?</h3>
+    <div id="wr-notes"></div>
+    <details id="wr-quality-box" hidden><summary><b>Quality record</b></summary><div id="wr-quality"></div></details>
+    <div id="wr-info-box" hidden><b id="wr-info-title">Information from Claude</b><div id="wr-info"></div>
+      <details id="wr-info-more-box" hidden><summary id="wr-info-more-title">more</summary><div id="wr-info-more"></div></details></div>
+    <div id="wr-questions" class="note" hidden></div>
+    <details id="wr-keywords-box" hidden><summary>What the ad asks for</summary><div id="wr-keywords"></div></details>
+    <details id="wr-cv-box" hidden><summary>CV changes</summary><div id="wr-cv"></div></details>
+    <details id="wr-edit-box"><summary>Edit the letter yourself</summary>
+      <p class="hint">One paragraph per block, an empty line between paragraphs. The last block is the closing paragraph.</p>
+      <textarea id="wr-text" rows="14"></textarea>
+      <div class="row"><button id="wr-save">Save my edit</button></div>
+    </details>
+    <label><b>Note for Claude</b> (optional, for example: “Mention my customer service experience first”)<input id="wr-note" type="text"></label>
+    <div class="row"><button id="wr-again">Write again</button></div>
+  </div>
+  <div id="dlg-edit" hidden>
+    <label><b>Job-specific introduction</b><textarea id="dlg-intro"></textarea></label>
+    <label><b>Job-specific company paragraph</b><textarea id="dlg-company"></textarea></label>
+    <div id="dlg-warnings" class="note" hidden></div>
+    <details><summary>Fixed master paragraphs (read-only)</summary><div class="letter" id="dlg-fixed"></div></details>
+  </div>
+  <div class="row"><button id="dlg-save" class="primary">Save</button><button id="dlg-rewrite">Rewrite with Claude</button><button id="dlg-word">Open in Word</button><button id="dlg-folder">Open folder</button><button id="dlg-close">Close</button></div>
+</dialog>
+
+<dialog id="cvdlg" class="wide">
+  <h2 id="cv-title"></h2>
+  <p class="hint" id="cv-meta"></p>
+  <div id="cv-frozen" class="note" hidden>This application is submitted: its CV stays as it was sent.</div>
+  <div class="cvcols">
+    <div><b>Family CV</b><div class="cvlines" id="cv-family"></div></div>
+    <div><b>CV for this job</b> <span class="hint">(green: from the changes below)</span><div class="cvlines" id="cv-tailored"></div></div>
+  </div>
+  <h2 style="margin-top:14px">Changes <span class="hint" id="cv-count"></span></h2>
+  <p class="hint">Every line comes from your CV data or your confirmed evidence; untick a change to undo it. The CV and its PDF are rebuilt at once.</p>
+  <div id="cv-changes"></div>
+  <div id="cv-notes" class="note" hidden></div>
+  <div class="row"><button id="cv-approve" class="primary">Approve this CV</button><button id="cv-undo">Undo all (family CV)</button><button id="cv-redo">Restore all changes</button><button id="cv-close">Close</button></div>
+</dialog>
+
+<dialog id="atsdlg" class="wide">
+  <h2 id="ats-title"></h2>
+  <p class="hint" id="ats-label"></p>
+  <details id="ats-ad" hidden><summary>Read the ad</summary><div id="ats-ad-text" class="adtext"></div></details>
+  <div id="ats-paste" class="note needs" hidden></div>
+  <div id="ats-numbers" class="note info"></div>
+  <div id="ats-knockouts" class="note" hidden></div>
+  <h2 style="margin-top:14px">Keywords Claude gets for this job</h2>
+  <p class="hint">Your facts back these (* = must-have). Untick one to leave it out of this job's CV and letter.</p>
+  <div id="ats-backed"></div>
+  <h2 style="margin-top:14px">In the ad, but not in your profile <span class="hint" id="ats-missing-count"></span></h2>
+  <p class="hint">Claude never writes these, because nothing you confirmed backs them. "Not a skill" hides a word for every later job. If one of them is really yours, say "skills round" in your setup chat: it asks each skill once (which job or study, and the level) and every later CV uses it.</p>
+  <div id="ats-missing"></div>
+  <div id="ats-refused" class="note" hidden></div>
+  <div id="ats-fit" class="note" hidden></div>
+  <div id="ats-marks" class="note" hidden></div>
+  <div id="ats-hold" class="note" hidden><span id="ats-hold-text"></span>
+    <div class="row"><button id="ats-write-again">Write again</button><button id="ats-standard-ok">Use the standard letter anyway</button></div>
+  </div>
+  <div id="ats-proof-fit" class="note" hidden></div>
+  <div id="ats-proof-warnings" class="note" hidden></div>
+  <p class="hint" id="ats-confirm-hint" hidden>Untick every keyword Claude should not use, then press the button. The form opens in Edge at once and is filled; Claude writes your CV and cover letter for this job with the ticked keywords, and the extension attaches both by itself when they are ready (about a minute). Nothing is sent to the employer.</p>
+  <div class="row" id="ats-confirm-row" hidden>
+    <button id="ats-confirm" class="primary">Write my CV and letter</button>
+    <button id="ats-confirm-cancel">Cancel</button>
+  </div>
+  <div class="row" id="ats-normal-row">
+    <button id="ats-rebuild" class="primary">Build this job's CV and letter again</button>
+    <button id="ats-prompt">Message for my setup chat</button>
+    <button id="ats-close">Close</button>
+  </div>
+  <div id="ats-prompt-box" hidden>
+    <p class="hint">Copy this message and paste it into your setup chat in the Claude app (the chat where you set up JobAppAuto, with the project folder connected). Claude asks you once about each skill (which job or study, and the level) and adds the true ones to your family CVs; every later CV and letter uses them.</p>
+    <textarea id="ats-prompt-text" rows="12" style="width:100%"></textarea>
+    <div class="row"><button id="ats-prompt-copy" class="primary">Copy</button></div>
+  </div>
+  <div id="ats-resetup-box" hidden></div>
+</dialog>
+
+<script>
+const TOKEN = "__TOKEN__";
+const $ = (id) => document.getElementById(id);
+const LABEL = { needs_hook:["letter missing","warn"], not_submitted:["ready","ok"], approved:["approved","ok"], opened:["form opened","warn"], submitted:["submitted","muted"], failed:["failed","bad"] };
+const TASKS = { auto:"Prepare and apply next", search:"Search and packages", prepare:"Prepare", letters:"Letters and PDFs", pdf:"Update PDFs and form data", links:"Manual job links", "manual-text":"Manual advertisement" };
+let state = null, dialogId = null, wasRunning = false, claudeCheck = null, formLogErrorShown = false, shownLetterReady = "", letterWaiting = "";
+const manualDrafts = new Map(), manualBusy = new Set();
+// Winnability 3: a package outside the extension's window is made ready on its click.
+const preparing = new Set(), prepareErrors = new Map();
+async function prepareOpen(id) {
+  if (preparing.has(id)) return false;
+  preparing.add(id); prepareErrors.delete(id); renderQueue();
+  try { await api("/api/prepare-open", { id }); return true; }
+  catch (e) { prepareErrors.set(id, e.message); return false; }
+  finally { preparing.delete(id); renderQueue(); }
+}
+
+async function api(path, body) {
+  const options = { headers: { "X-JF-Token": TOKEN } };
+  if (body) { options.method = "POST"; options.headers["Content-Type"] = "application/json"; options.body = JSON.stringify(body); }
+  let response;
+  try { response = await fetch(path, options); }
+  catch (error) {
+    // The app did not answer. A reading request is tried once more after a short wait; an action is not repeated
+    // (it may still be running).
+    if (body) throw new Error("The jobfilter app did not answer this time. Wait a moment, then press Refresh; if the window was closed, start the app again.");
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+    try { response = await fetch(path, options); }
+    catch (again) { throw new Error("The jobfilter app did not answer. Is its window still open? If not, start it again with the start file."); }
+  }
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || "Error");
+  return data;
+}
+const el = (tag, props = {}, ...children) => { const node = Object.assign(document.createElement(tag), props); node.append(...children); return node; };
+// Filter quality (2026-12-11): what the last Prepare left out and why; ads without text with their link.
+const PREPARE_NOTE_TITLES = {
+  no_text:"Open the ad yourself (no ad text was found, so no package was made)",
+  moved_out:"Left out: another profession or the other side of your field",
+  far:"Left out: far from your targets",
+  moved:"Moved to REVIEW, never PRIORITY",
+  same_ad:"Same ad as another job (one package only)",
+  agency_cap:"Staffing agency cap: waits for the next Prepare",
+};
+function renderPrepareNotes(notes) {
+  const groups = notes.groups || {};
+  const names = Object.keys(PREPARE_NOTE_TITLES).filter((name) => (groups[name] || []).length);
+  $("prepare-notes").hidden = !names.length;
+  $("prepare-notes-time").textContent = notes.time ? `(${notes.time.replace("T", " ")})` : "";
+  $("prepare-notes-list").replaceChildren(...names.map((name) => {
+    const items = groups[name];
+    const box = el("details", {}, el("summary", { textContent:`${PREPARE_NOTE_TITLES[name]}: ${items.length}` }));
+    box.open = name === "no_text";
+    for (const item of items) {
+      const where = [item.employer, item.location].filter(Boolean).join(", ");
+      const line = el("div", { className:"row" }, el("span", { textContent:`${item.title}${where ? ` (${where})` : ""}${item.reason ? `: ${item.reason}` : ""}` }));
+      if (item.url) line.append(el("a", { href:item.url, target:"_blank", rel:"noopener noreferrer", textContent:"Open the ad" }));
+      // HQ's review of #10 (B): a job left out stays recoverable; its package is made for this one job.
+      if (item.job_url && item.prepared) line.append(el("span", { className:"hint", textContent:"Package made" }));
+      else if (item.job_url) {
+        const anyway = el("button", { textContent:"Prepare anyway", disabled:state.task.running });
+        anyway.onclick = async () => {
+          try { await api("/api/prepare-anyway", { url:item.job_url }); wasRunning = true; await refresh(); }
+          catch (e) { alert(e.message); }
+        };
+        line.append(anyway);
+      }
+      box.append(line);
+    }
+    return box;
+  }));
+}
+function alertBox(text, cls = "note") { $("alerts").append(el("div", { className: `card ${cls}`, textContent: text })); }
+
+// Winnability (setting queue_order: chance): the person's chance of being invited, shown to the person only.
+function chanceText(c) {
+  return `${c.label}${(c.reasons || []).length ? ": " + c.reasons.join("; ") : ""}`;
+}
+
+function renderQueue() {
+  const table = $("queue");
+  table.replaceChildren();
+  const rows = state.packages.filter((p) => p.status !== "submitted");
+  const sent = state.packages.filter((p) => p.status === "submitted").length;
+  if (!rows.length) table.append(el("tr", {}, el("td", { className: "hint", textContent: "No finished package yet. Start a run in step 1." })));
+  for (const p of rows) {
+    const [text, cls] = LABEL[p.status] || [p.status, "muted"];
+    const cvNote = !p.cv_tailored ? "" : p.cv_changes ? ` · CV adapted (${p.cv_changes} change${p.cv_changes === 1 ? "" : "s"}${p.cv_approved ? ", approved" : ""})` : " · CV: nothing to adapt";
+    const ats = p.ats || null, est = ats && ats.estimate, aft = ats && ats.after;
+    const atsNote = !ats ? "" : aft ? ` · keywords: CV ${aft.cv_percent} %, letter ${aft.letter_percent} %` : est ? ` · keywords backed: ${est.backed} of ${est.keywords}` : "";
+    const title = el("td", { className: "t" }, el("b", { textContent: p.title }), el("span", { textContent: `${p.employer}${p.staffing_agency ? " (staffing agency)" : ""}${p.location ? ", " + p.location : ""} · ${p.family} · ${p.cv}${cvNote}${atsNote}${p.hook_source === "standard" ? " · standard letter text" : ""}` }));
+    if (p.chance) title.append(el("div", { className: "hint chance", textContent: chanceText(p.chance) }));
+    if (p.ad_unreadable) { const box = el("div", { className: "ad-paste" }); pasteBox(box, p.id, p.ad_unreadable, true); title.append(box); }
+    // Held-letter fix (2026-12-11): a held letter shows here before "Open form", with both choices, so nobody opens
+    // the form by accident while the letter waits.
+    if (p.letter_writing) title.append(el("div", { className: "hint", textContent: "Writing the letter again\u2026" }));
+    else if (p.letter_hold && p.writer_open) {
+      // Writer B: Claude's letter waits for the person's decision on its marked sentences.
+      const hold = el("div", { className: "hint err letter-hold", textContent: `Letter written by Claude: ${p.writer_open} marked item(s) wait for you. The letter is uploaded when you have decided them. ` });
+      const look = el("button", { className: "primary", textContent: "Open the letter" });
+      look.onclick = () => showPackage(p.id);
+      hold.append(look);
+      title.append(hold);
+    }
+    else if ((p.letter_marks || []).length) {
+      const hold = el("div", { className: "hint err letter-hold", textContent: `Letter needs you: ${p.letter_reason}. ` });
+      const check = el("button", { textContent: "Check the sentences" });
+      check.onclick = () => showPackage(p.id);
+      hold.append(check);
+      title.append(hold);
+    }
+    else if ((p.letter_hold || p.letter_error) && state.writer_mode === "agent") {
+      const hold = el("div", { className: "hint err letter-hold", textContent: p.letter_hold
+        ? "This letter was written by the old writer. Press Write again: Claude writes a new letter and the CV changes (one to three minutes). "
+        : `Cover letter missing: ${p.letter_error}. ` });
+      const again = el("button", { className: "hold-write-again", textContent: "Write again" });
+      again.onclick = () => writeAgain(p.id);
+      hold.append(again);
+      title.append(hold);
+    }
+    else if (p.letter_hold || p.letter_error) {
+      const hold = el("div", { className: "hint err letter-hold", textContent: p.letter_hold
+        ? "Letter needs you: Claude could not write this letter" + (p.letter_reason ? ` (${p.letter_reason})` : "")
+          + ". Choose before you open the form; the form fills without the letter until you do. "
+        : `Cover letter missing: ${p.letter_error}. ` });
+      const again = el("button", { className: "hold-write-again", textContent: "Write again" });
+      again.onclick = () => writeAgain(p.id);
+      hold.append(again);
+      if (p.letter_hold) {
+        const anyway = el("button", { className: "hold-standard-ok", textContent: "Use the standard letter anyway" });
+        anyway.onclick = () => releaseLetter(p.id);
+        hold.append(anyway);
+      }
+      title.append(hold);
+    }
+    const actions = el("td", { className: "a" });
+    const view = el("button", { textContent: "Letter" });
+    view.onclick = () => showPackage(p.id);
+    view.disabled = p.status === "needs_hook";
+    actions.append(view);
+    if (p.cv_tailored) { const cvButton = el("button", { textContent: "CV" }); cvButton.onclick = () => showCv(p.id); actions.append(cvButton); }
+    if (p.cv_tailored && state.ats_match) { const kwButton = el("button", { textContent: "Keywords" }); kwButton.onclick = () => showAts(p.id); actions.append(kwButton); }
+    if (["needs_hook", "not_submitted", "approved", "opened"].includes(p.status)) {
+      // Every open package can be opened (Farzad, 2026-12-10); only a real blocker disables the button.
+      const busy = preparing.has(p.id) || p.preparing, failed = prepareErrors.get(p.id) || p.prepare_error || "";
+      const label = busy ? "Preparing this package\u2026" : failed ? "Try again" : p.status === "opened" ? "Open form again" : "Open form";
+      const open = el("button", { className: "primary", textContent: label, disabled: Boolean(p.ready_reason) || busy, title: p.ready_reason || "" });
+      open.dataset.id = p.id;
+      open.onclick = async () => {
+        if (p.letter_hold && !(p.letter_marks || []).length && !confirm("The letter of this job is held: Claude could not write it. The form "
+          + "fills without the letter until you choose Write again or Use the standard letter anyway. Open the form anyway?")) return;
+        if (!p.ready && !(await prepareOpen(p.id))) return;
+        if (state.ats_match && !p.confirmed && p.cv_tailored) return openKeywordReview(p.id);
+        try { await api("/api/open", { id: p.id }); } catch (e) { alert(e.message); } refresh();
+      };
+      actions.append(open);
+      const why = p.ready_reason || failed;
+      if (why) title.append(el("div", { className: "hint err prepare-reason", textContent: why }));
+    }
+    if (p.status === "opened") {
+      const done = el("button", { textContent: "Submitted" }); done.onclick = () => {
+        if (confirm(`Did you complete the final submission for "${p.title}" on the employer portal?`)) setStatus(p.id, "submitted");
+      };
+      const back = el("button", { textContent: "Not yet" }); back.onclick = () => setStatus(p.id, "not_submitted");
+      actions.append(done, back);
+    }
+    if (p.status !== "submitted") { const skip = el("button", { textContent: "Skip" }); skip.onclick = () => { if (confirm(`Skip "${p.title}"?`)) setStatus(p.id, "skipped"); }; actions.append(skip); }
+    table.append(el("tr", {}, title, el("td", {}, el("span", { className: `tag ${cls}`, textContent: text })), actions));
+  }
+  if (sent) table.append(el("tr", {}, el("td", { className: "hint", colSpan: 3, textContent: `${sent} application(s) submitted.` })));
+}
+
+function renderManual() {
+  const box = $("manual-pending");
+  if (manualBusy.size || (document.activeElement && document.activeElement.closest && document.activeElement.closest("#manual-pending"))) return;
+  box.replaceChildren();
+  const rows = state.manual_pending || [];
+  const results = state.manual_results || [];
+  if (!rows.length && !results.length) return;
+  if (rows.length) box.append(el("h3", { textContent: "Needs the ad text" }), el("p", { className:"hint", textContent:"Open the original link in Edge, paste the complete advertisement, and name the employer if the text does not." }));
+  for (const row of rows) {
+    const card = el("div", { className:"card note" });
+    const saved = (state.manual_drafts || {})[row.id] || {};
+    const draft = manualDrafts.get(row.id) || saved;
+    const employer = el("input", { type:"text", placeholder:"Employer, only when absent from the text", value:draft.employer ?? row.employer ?? "" });
+    const text = el("textarea", { placeholder:"Paste the complete advertisement text", value:draft.text || "" });
+    const status = el("div", { className:"hint", textContent:saved.text ? (state.task.running ? "Saved on disk. Scoring and updating the workbooks…" : "Recovered saved text. Click Use this ad text to continue.") : "" });
+    const remember = () => manualDrafts.set(row.id, { employer:employer.value, text:text.value });
+    employer.oninput = remember; text.oninput = remember;
+    const open = el("button", { textContent:"Open original link in Edge" });
+    open.onclick = () => api("/api/manual-open", { url:row.url }).catch((e) => alert(e.message));
+    const save = el("button", { className:"primary manual-save", textContent:state.task.running ? "Waiting…" : "Use this ad text", disabled:state.task.running });
+    save.onclick = async () => {
+      manualBusy.add(row.id); remember();
+      for (const button of document.querySelectorAll("button.manual-save")) button.disabled = true;
+      save.textContent = "Saving text…";
+      status.textContent = "Saving the pasted text to disk before scoring starts.";
+      try {
+        const result = await api("/api/manual-text", { id:row.id, text:text.value, employer:employer.value });
+        manualDrafts.delete(row.id); manualBusy.delete(row.id);
+        save.blur();
+        await refresh();
+        alertBox(`${row.title}: text saved; scoring is running in the background.`, "good");
+      } catch (e) {
+        manualBusy.delete(row.id); save.disabled = false; save.textContent = "Use this ad text";
+        for (const button of document.querySelectorAll("button.manual-save")) button.disabled = state.task.running;
+        status.className = "err"; status.textContent = e.message;
+      }
+    };
+    card.append(el("b", { textContent:row.title || "Title missing" }), el("div", { className:"hint", textContent:`${row.city || "City missing"} · ${row.reason}` }), employer, text, el("div", { className:"row" }, open, save), status);
+    box.append(card);
+  }
+  if (results.length) {
+    box.append(el("h3", { textContent:"Manually added jobs" }), el("p", { className:"hint", textContent:"These jobs were saved and scored. Create an exact package here without starting another broad search." }));
+    for (const item of results) {
+      const card = el("div", { className:"card note" });
+      card.append(
+        el("b", { textContent:item.title }),
+        el("div", { textContent:item.employer || "Employer missing" }),
+        el("div", { className:"hint", textContent:`${item.band} ${item.score} · ${item.employment_format} · ${item.primary_cv_family || "no CV family"}` }),
+      );
+      const actions = el("div", { className:"row" });
+      if (item.package_id) {
+        const letter = el("button", { textContent:"Letter" });
+        letter.onclick = () => showPackage(item.package_id);
+        const recorded = item.package_status === "submitted"
+          ? "Application recorded as submitted"
+          : `Package: ${item.package_status}${item.package_ready ? " · ready" : ""}`;
+        actions.append(letter, el("span", { className:"hint", textContent:recorded }));
+        if (item.package_status === "submitted") {
+          const restore = el("button", { textContent:"Not submitted: return to queue" });
+          restore.onclick = async () => {
+            if (!confirm(`Correct "${item.title}" to Not submitted and return it to Check and submit? Excel will be corrected too.`)) return;
+            await setStatus(item.package_id, "not_submitted");
+          };
+          actions.append(restore);
+        }
+      } else if (item.package_eligible) {
+        const prepare = el("button", { className:"primary", textContent:"Create this package", disabled:state.task.running });
+        prepare.onclick = async () => {
+          try { await api("/api/prepare-manual", { url:item.url }); wasRunning = true; await refresh(); }
+          catch (e) { alert(e.message); }
+        };
+        actions.append(prepare);
+      } else {
+        actions.append(el("span", { className:"hint", textContent:"Saved, but its original URL is missing." }));
+      }
+      const remove = el("button", { textContent:"Remove", disabled:state.task.running });
+      remove.onclick = async () => {
+        const applied = item.package_status === "submitted";
+        const question = applied
+          ? `Remove "${item.title}" from this manual list? Its Excel status remains Applied.`
+          : `Remove "${item.title}"? Excel will record it as Not applied.`;
+        if (!confirm(question)) return;
+        try {
+          const result = await api("/api/manual-remove", { url:item.url });
+          alertBox(`${item.title}: removed from this list; Excel status: ${result.decision}.`, "good");
+          await refresh();
+        } catch (e) { alert(e.message); }
+      };
+      actions.append(remove);
+      card.append(actions); box.append(card);
+    }
+  }
+}
+
+async function saveBank(payload) {
+  try {
+    const result = await api("/api/answer-bank-save", payload);
+    alertBox(result.message || "Saved", "good");
+    await refresh();
+  }
+  catch (error) { alert(error.message); }
+}
+
+function bankInput(value, placeholder = "") {
+  return el("input", { type:"text", value:value || "", placeholder });
+}
+
+function renderAnswerBank() {
+  const bank = state.answer_bank || { missing:[], facts:{}, tools:[], ratings:[], saved:[] };
+  $("answer-bank-path").textContent = `Private file: ${bank.path || "Job App Docs/antworten.yaml"}`;
+  const missing = $("answer-bank-missing"); missing.replaceChildren();
+  if (!(bank.missing || []).length) missing.append(el("p", { className:"good", textContent:"No unanswered recurring question is currently in the form log." }));
+  else missing.append(el("h3", { textContent:"Questions seen with no reusable answer" }));
+  for (const item of bank.missing || []) {
+    const box = el("div", { className:"note needs" }, el("b", { textContent:item.label }), el("div", { className:"hint", textContent:`${item.kind}${item.employer ? ` · ${item.employer}` : ""}` }));
+    if (item.kind === "self-rating" && item.scale) {
+      const value = bankInput("", "Your number"); value.type = "number"; value.min = item.scale[0]; value.max = item.scale[1];
+      const save = el("button", { textContent:"Save rating" });
+      save.onclick = () => saveBank({ kind:"rating", area:item.area, value:value.value, scale_min:item.scale[0], scale_max:item.scale[1] });
+      box.append(el("div", { className:"row" }, value, el("span", { textContent:`Scale ${item.scale[0]} to ${item.scale[1]}` }), save));
+    } else {
+      const value = bankInput("", "Approved answer");
+      const scope = el("select", {}, new Option("Any employer", "any employer"), new Option("This employer only", "this employer only"));
+      const save = el("button", { textContent:"Save for later forms" });
+      save.onclick = () => saveBank({ kind:"saved", label:item.label, value:value.value, language:item.language, scope:scope.value, employer:item.employer || "" });
+      const draft = el("button", { textContent:"Antwort mit Claude" });
+      const skip = el("button", { textContent:"Überspringen", className:item.ignore_suggested ? "primary" : "" });
+      const result = el("div", { className:"hint" });
+      draft.onclick = async () => {
+        draft.disabled = true; result.textContent = "Claude Haiku formuliert einen Entwurf…";
+        try {
+          const answer = await api("/api/answer-bank-draft", { id:item.application_id || "", label:item.label });
+          if (answer.error) throw new Error(answer.error);
+          value.value = ((answer.answers || [])[0] || {}).answer || answer.answer || "";
+          result.textContent = "Entwurf geladen. Erst Save for later forms speichert ihn.";
+        } catch (error) { result.textContent = error.message; }
+        draft.disabled = false;
+      };
+      skip.onclick = () => saveBank({ kind:"ignore", label:item.label });
+      box.append(el("div", { className:"row" }, value, scope, save, draft, skip), result);
+      for (const tool of item.tools || []) {
+        const category = bankInput("", `Category for ${tool}`);
+        const categorySave = el("button", { textContent:`Set ${tool} category` });
+        categorySave.onclick = () => saveBank({ kind:"tool-category", tool, category:category.value });
+        box.append(el("div", { className:"row" }, category, categorySave));
+      }
+    }
+    missing.append(box);
+  }
+
+  const facts = $("answer-bank-facts"); facts.replaceChildren();
+  for (const [key, wording] of Object.entries(bank.facts || {})) {
+    const de = bankInput(wording.de, "German wording"), en = bankInput(wording.en, "English wording");
+    const save = el("button", { textContent:"Save" }); save.onclick = () => saveBank({ kind:"fact", key, de:de.value, en:en.value });
+    facts.append(el("div", { className:"note" }, el("b", { textContent:key }), el("div", { className:"row" }, de, en, save)));
+  }
+
+  const tools = $("answer-bank-tools"); tools.replaceChildren();
+  const toolEditor = (item = {}) => {
+    const name = bankInput(item.name, "Tool name"), aliases = bankInput((item.aliases || []).join(", "), "Aliases");
+    const years = bankInput(item.years, "Years"), level = bankInput(item.level, "Own level 1–5"), category = bankInput(item.category, "Category you choose");
+    const de = bankInput((item.example || {}).de, "One-line example DE"), en = bankInput((item.example || {}).en, "One-line example EN");
+    const save = el("button", { textContent:item.name ? "Save tool" : "Add tool" });
+    save.onclick = () => saveBank({ kind:"tool", name:name.value, aliases:aliases.value, years:years.value, level:level.value, category:category.value, example_de:de.value, example_en:en.value });
+    return el("div", { className:"note" }, el("div", { className:"row" }, name, aliases, years, level, category), el("div", { className:"row" }, de, en, save));
+  };
+  for (const item of bank.tools || []) tools.append(toolEditor(item));
+  tools.append(toolEditor());
+
+  const ratings = $("answer-bank-ratings"); ratings.replaceChildren();
+  for (const item of bank.ratings || []) ratings.append(el("div", { className:"note", textContent:`${item.area}: ${item.value} on ${item.scale && item.scale.join(" to ")}` }));
+  const area = bankInput("", "Skill area"), rating = bankInput("", "Your number"), low = bankInput("", "Scale minimum"), high = bankInput("", "Scale maximum");
+  const ratingSave = el("button", { textContent:"Add rating" }); ratingSave.onclick = () => saveBank({ kind:"rating", area:area.value, value:rating.value, scale_min:low.value, scale_max:high.value });
+  ratings.append(el("div", { className:"row" }, area, rating, low, high, ratingSave));
+
+  renderLearned(bank);
+  const saved = $("answer-bank-saved"); saved.replaceChildren();
+  for (const item of bank.saved || []) saved.append(el("div", { className:"note" }, el("b", { textContent:item.pattern }), el("div", { textContent:`${item.scope}${item.employer ? ` · ${item.employer}` : ""}` }), el("div", { className:"hint", textContent:`DE: ${(item.answer || {}).de || ""} | EN: ${(item.answer || {}).en || ""}` })));
+}
+
+// Answers from sent forms (setting answer_review): question, answer, where it came from. Nothing is in the answer
+// bank until the person saves it; a saved answer fills the same or a similar question on later forms before Claude.
+function renderAnswerReview() {
+  const review = state.answer_review || { items:[], on:false };
+  const box = $("answer-review"); box.replaceChildren();
+  box.hidden = !review.on && !(review.items || []).length;
+  if (box.hidden) return;
+  box.append(el("h3", { textContent:`Answers from sent forms to check (${(review.items || []).length})` }));
+  if (!(review.items || []).length) {
+    box.append(el("p", { className:"good", textContent:"Nothing to check. After you mark an application as sent, every answer you typed or changed and every answer Claude gave is listed here." }));
+    return;
+  }
+  box.append(el("p", { className:"hint", textContent:"Save keeps an answer for later forms (as it is, or after you edit it); Drop forgets it. A saved answer fills the same or a similar question on later forms before Claude is asked." }));
+  const facts = (state.answer_bank || {}).facts || {};
+  const groups = new Map();
+  for (const item of review.items) {
+    if (!groups.has(item.application)) groups.set(item.application, []);
+    groups.get(item.application).push(item);
+  }
+  const act = async (path, payload) => {
+    try { const result = await api(path, payload); state.answer_review = { items:result.items || [], count:result.count || 0, on:result.on }; renderAnswerReview(); }
+    catch (e) { alert(e.message); }
+  };
+  for (const [application, items] of groups) {
+    const first = items[0];
+    const all = el("button", { textContent:"Save all as they are" });
+    all.onclick = () => act("/api/answer-review-save-all", { application });
+    box.append(el("div", { className:"row" }, el("b", { textContent:`${first.employer || "Application"}${first.title ? `, ${first.title}` : ""}` }),
+      el("span", { className:"hint", textContent:`sent ${String(first.sent_at || "").slice(0, 10)} · ${items.length} answer(s)` }), all));
+    for (const item of items) {
+      const long = item.kind === "textarea" || String(item.answer || "").length > 80;
+      const answer = long ? el("textarea", { value:item.answer || "", rows:3 }) : bankInput(item.answer || "", "Answer");
+      const scope = el("select", {}, new Option("Any employer", "any employer"), new Option("This employer only", "this employer only"));
+      scope.value = item.scope || "any employer";
+      const save = el("button", { className:"primary", textContent:"Save" }), drop = el("button", { textContent:"Drop" });
+      save.onclick = () => {
+        const unchanged = answer.value.trim() === String(item.answer || "").trim();
+        if (item.claude_status === "rejected" && item.source === "Claude, rejected by the check" && unchanged
+            && !confirm(`Claude's answer did not pass the check (${(item.reasons || []).join("; ") || "no reason given"}). Save it as your own answer anyway?`)) return;
+        act("/api/answer-review-save", { application, item:item.id, answer:answer.value, scope:scope.value });
+      };
+      drop.onclick = () => act("/api/answer-review-drop", { application, item:item.id });
+      const parts = [el("b", { textContent:item.question }), el("div", { className:"hint", textContent:`From: ${item.source}` })];
+      if (item.claude_question && item.claude_question !== item.question) parts.push(el("div", { className:"hint", textContent:`Asked in the panel chat: ${item.claude_question}` }));
+      if (item.was) parts.push(el("div", { className:"hint", textContent:`Before your change: ${item.was}` }));
+      if (item.claude_answer && item.claude_answer !== item.answer) {
+        parts.push(el("div", { className:item.claude_status === "rejected" ? "err" : "hint",
+          textContent:`Claude's answer${item.claude_status === "rejected" ? ` (rejected: ${(item.reasons || []).join("; ")})` : ""}: ${item.claude_answer}` }));
+      } else if (item.claude_status === "rejected") {
+        parts.push(el("div", { className:"err", textContent:`Rejected by the check: ${(item.reasons || []).join("; ") || "no answer"}. Edit it before you save it.` }));
+      }
+      if ((item.options || []).length) parts.push(el("div", { className:"hint", textContent:`Options on the form: ${item.options.join(" | ")}` }));
+      if (item.fact) {
+        const now = (facts[item.fact] || {}).de || (facts[item.fact] || {}).en || "";
+        parts.push(el("div", { className:"hint", textContent:`Save sets your answer-bank fact "${item.fact.replace(/_/g, " ")}"${now ? ` (now: ${now})` : ""}.` }));
+      }
+      box.append(el("div", { className:"note needs" }, ...parts, answer, el("div", { className:"row" }, scope, save, drop)));
+    }
+  }
+}
+
+function renderLearned(bank) {
+  const pending = $("answer-bank-pending"); pending.replaceChildren();
+  (bank.pending || []).forEach((item, index) => {
+    const keep = el("button", { textContent:"Keep" }), drop = el("button", { textContent:"Discard" });
+    const resolve = async (yes) => { try { await api("/api/pending-resolve", { index, keep:yes }); } catch (e) { alert(e.message); } refresh(); };
+    keep.onclick = () => resolve(true); drop.onclick = () => resolve(false);
+    pending.append(el("div", { className:"card note" },
+      el("b", { textContent:`Learned from ${item.employer || "a submitted form"}: ${item.fact.replace(/_/g, " ")} (${item.language}) = ${item.value}` }),
+      el("div", { className:"hint", textContent:`Question: ${item.label}. Keep it as your standard answer?` }), keep, drop));
+  });
+  const list = $("answer-bank-learned"); list.replaceChildren();
+  const learned = (bank.learned || []).slice().sort((a, b) => String(b.last_used).localeCompare(String(a.last_used)));
+  $("answer-bank-learned-title").textContent = `Learned from submitted forms (${learned.length})`;
+  for (const item of learned) {
+    const answer = item.group === "choice" ? bankInput(item.answer, "Chosen option") : el("textarea", { value:item.answer, rows:3 });
+    const scope = el("select"); scope.append(new Option("Any employer", "any employer"), new Option("This employer only", "this employer only")); scope.value = item.scope;
+    const ids = { key:item.key, group:item.group, language:item.language || "" };
+    const save = el("button", { textContent:"Save" }), remove = el("button", { textContent:"Delete" });
+    save.onclick = async () => { try { await api("/api/learned-edit", { ...ids, answer:answer.value, scope:scope.value }); } catch (e) { alert(e.message); } refresh(); };
+    remove.onclick = async () => { if (!confirm("Delete this learned answer?")) return; try { await api("/api/learned-edit", { ...ids, delete:true }); } catch (e) { alert(e.message); } refresh(); };
+    const variants = (item.labels || []).join(" | ");
+    list.append(el("div", { className:"note" }, el("b", { textContent:item.question }),
+      el("div", { className:"hint", textContent:`${item.group === "choice" ? "choice" : (item.language || "").toUpperCase()} · from ${item.employer || "?"} · used ${item.times_used || 1}× · last ${item.last_used || ""} · ${item.edited ? "your wording" : (item.source || "")}` }),
+      variants && variants !== item.question ? el("div", { className:"hint", textContent:`Also asked as: ${variants}` }) : "",
+      answer, scope, save, remove));
+  }
+}
+
+// letter_check review (fix round, 2026-12-12): each sentence the fact check doubts, with its reason and two buttons.
+function marksBox(box, id, marks) {
+  box.hidden = !(marks || []).length;
+  if (box.hidden) { box.replaceChildren(); return; }
+  const head = el("div", { className: "hint err", textContent: `${marks.length} sentence${marks.length === 1 ? "" : "s"} to check. `
+    + "The letter and CV are uploaded when none is left. Keep a sentence only if it is true." });
+  const rows = marks.map((mark) => {
+    const where = String(mark.part || "").startsWith("cv:") ? "CV line" : String(mark.part || "").startsWith("proof:") ? "Proof paragraph" : "Letter";
+    const keep = el("button", { textContent: "True, keep" });
+    const drop = el("button", { textContent: "Remove" });
+    const act = async (action) => {
+      keep.disabled = drop.disabled = true;
+      try { await api("/api/letter-mark", { id, mark: mark.id, action }); }
+      catch (e) { alert(e.message); keep.disabled = drop.disabled = false; return; }
+      refresh();
+      if (dialogId === id && $("dlg").open) showPackage(id);
+      if (atsId === id) showAts(id);
+    };
+    keep.onclick = () => act("keep");
+    drop.onclick = () => act("remove");
+    return el("div", { className: "mark" },
+      el("div", { textContent: `${where}: “${mark.sentence}”` }),
+      el("div", { className: "hint", textContent: "Why: " + (mark.reasons || []).join("; ") }),
+      el("div", { className: "row" }, keep, drop));
+  });
+  box.replaceChildren(head, ...rows);
+}
+
+// Fix round (2026-12-12): an ad the app could not read (a stub, or only page code). The person pastes the ad's
+// text; keywords, chance, CV and letter then run on it, and it is stored with the package.
+// The list is drawn again every 30 seconds: a text being pasted in a row is kept here, and the box stays open.
+const pasteDrafts = {};
+function pasteBox(box, id, info, compact) {
+  box.hidden = !info;
+  if (!info) { box.replaceChildren(); return; }
+  const open = el("button", { textContent: "Paste the ad text" });
+  const area = el("textarea", { placeholder: "Copy the whole ad from the job page (title, tasks, profile, offer) and paste it here." });
+  area.value = (pasteDrafts[id] || {}).text || "";
+  area.oninput = () => { pasteDrafts[id] = { text: area.value, open: true }; };
+  const use = el("button", { className: compact ? "" : "primary", textContent: "Use this text" });
+  const form = el("div", { className: "paste" }, area, el("div", { className: "row" }, use));
+  form.hidden = Boolean(compact) && !(pasteDrafts[id] || {}).open;
+  open.onclick = () => { form.hidden = !form.hidden; pasteDrafts[id] = { text: area.value, open: !form.hidden }; if (!form.hidden) area.focus(); };
+  use.onclick = async () => {
+    use.disabled = true;
+    try {
+      const r = await api("/api/paste-ad", { id, text: area.value });
+      delete pasteDrafts[id];
+      box.replaceChildren(el("div", { className: "hint", textContent: `Ad text saved (${r.words} words). Keywords, chance and CV were made again from it`
+        + (r.writing ? "; the letter is being written again." : "; the letter is written from it.") + (String(r.cv || "").startsWith("not") ? ` CV: ${r.cv}.` : "") }));
+    } catch (e) { alert(e.message); use.disabled = false; return; }
+    refresh();
+    if (atsId === id && $("atsdlg").open) showAts(id);
+  };
+  box.replaceChildren(el("div", { className: "hint err", textContent: `${info.reason}. Keywords, chance, CV and letter need the ad's text. ` }), open, form);
+}
+
+async function setStatus(id, status) { try { const r = await api("/api/status", { id, status }); if (r.tracker_note) alert(r.tracker_note); } catch (e) { alert(e.message); } refresh(); }
+
+async function showPackage(id) {
+  const p = await api(`/api/package?id=${encodeURIComponent(id)}`);
+  dialogId = id;
+  $("dlg-title").textContent = `${p.title}, ${p.employer}`;
+  const form = state.form_state || {};
+  $("dlg-stage").hidden = form.id !== id;
+  $("dlg-stage").textContent = form.id !== id ? "" : form.state === "ready"
+    ? `Browser preview: the form reports ${form.filled} field(s) filled and ${form.attached} file(s) attached. Review this letter and the form in Edge. Submit only in Edge, then click “I submitted in Edge, next form”.`
+    : `The automation stopped for you: ${form.reason || "manual confirmation is needed"}. Complete that step in Edge; jobfilter never confirms or submits it.`;
+  $("dlg-meta").textContent = `CV: ${p.cv} (${p.family}; keyword hits: ${p.hits || "none"}). Projects in the CV: ${p.projects.join(", ") || "unchanged"}.`;
+  if (p.letter_reason && !(p.letter_marks || []).length) $("dlg-meta").textContent += " Standard letter: " + p.letter_reason;
+  marksBox($("dlg-marks"), id, p.letter_marks || []);
+  pasteBox($("dlg-paste"), id, p.ad_unreadable, false);
+  const queued = (state.packages || []).find((item) => item.id === id);
+  $("dlg-chance").hidden = !(queued && queued.chance);
+  $("dlg-chance").textContent = queued && queued.chance ? chanceText(queued.chance) : "";
+  $("dlg-rewrite").textContent = p.letter_reason && !(p.letter_marks || []).length ? "Write again" : "Rewrite with Claude";
+  $("dlg-letter").textContent = p.letter || "This package has no cover letter yet.";
+  const editable = Boolean(p.intro);
+  $("dlg-edit").hidden = !editable;
+  $("dlg-save").hidden = !editable;
+  $("dlg-word").hidden = !editable;
+  $("dlg-rewrite").hidden = !editable || state.writer !== "claude";
+  $("dlg-intro").value = p.intro || "";
+  $("dlg-company").value = p.company_paragraph || "";
+  $("dlg-fixed").textContent = (p.fixed_paragraphs || []).join("\n\n");
+  $("dlg-warnings").hidden = true;
+  renderWriter(p);
+  if (!$("dlg").open) $("dlg").showModal();
+}
+// Writer B (writer: agent, 2026-12-12): Claude's notes, keywords and CV changes; the person decides.
+function renderWriter(p) {
+  const w = p.writer || {};
+  // With writer: agent every "Write again" starts Claude's session (not the classic rewrite), also for a letter
+  // written before Writer B was switched on.
+  const on = Boolean(w.enabled);
+  $("dlg-writer").hidden = !on;
+  if (!on) return;
+  $("dlg-edit").hidden = true; $("dlg-save").hidden = true; $("dlg-rewrite").hidden = true;
+  if (p.letter_reason) $("dlg-meta").textContent = $("dlg-meta").textContent.replace(" Standard letter: " + p.letter_reason, "");
+  const tokens = Object.values(w.usage || {}).reduce((sum, value) => sum + (typeof value === "number" ? value : 0), 0);
+  $("wr-meta").textContent = w.text ? `Written by Claude${w.seconds ? ` in ${w.seconds} s` : ""}${tokens ? `, about ${tokens} tokens` : ""}.`
+    + ((w.fixes || []).length ? ` ${(w.fixes || []).length} small fix(es) by the program.` : "") : "";
+  $("wr-problem").hidden = !w.problem; $("wr-problem").textContent = w.problem || "";
+  $("wr-paste").hidden = !w.needs_ad;
+  $("wr-fields").hidden = !(w.fields || []).length;
+  $("wr-fields").textContent = (w.fields || []).length ? `Fill before upload: ${(w.fields || []).join(", ")}. Write the value into the letter under “Edit the letter yourself”.` : "";
+  const all = (w.notes || []).map((note, index) => ({ ...note, index })).filter((note) => note.sentence || note.reason);
+  // Only "decide" notes hold the upload; "info" notes are shown for reading (HQ, 2026-12-12).
+  const notes = all.filter((note) => (note.kind || "decide") === "decide" && note.sentence);
+  const info = all.filter((note) => !notes.includes(note));
+  // At most three info notes in view, the rest behind "more"; none of them holds anything (HQ, 2026-12-12).
+  const infoLine = (note) => el("div", { className: "hint",
+    textContent: `${note.sentence ? "“" + note.sentence + "” " : ""}${note.where ? "(" + note.where + ") " : ""}${note.reason}` });
+  $("wr-info-box").hidden = !info.length;
+  $("wr-info-title").textContent = `Information from Claude (${info.length}, nothing to decide)`;
+  $("wr-info").replaceChildren(...info.slice(0, 3).map(infoLine));
+  $("wr-info-more-box").hidden = info.length <= 3;
+  $("wr-info-more-box").open = false;
+  $("wr-info-more-title").textContent = `more (${Math.max(0, info.length - 3)})`;
+  $("wr-info-more").replaceChildren(...info.slice(3).map(infoLine));
+  $("wr-notes-title").hidden = !notes.length;
+  $("wr-notes").replaceChildren(...notes.map((note) => {
+    const box = el("div", { className: note.decision ? "note" : "note err" });
+    box.append(el("div", { textContent: note.sentence ? `“${note.sentence}”` : "" }));
+    box.append(el("div", { className: "hint", textContent: `${note.where ? note.where + ": " : ""}${note.reason}` }));
+    if (note.decision) box.append(el("div", { className: "hint", textContent: note.decision === "keep" ? "You said: true, keep." : note.decision === "remove" ? "Removed." : "Changed by your edit." }));
+    else if (note.sentence) {
+      const keep = el("button", { textContent: "True, keep" }), drop = el("button", { textContent: "Remove" });
+      keep.onclick = () => writerDecide(note.index, "keep"); drop.onclick = () => writerDecide(note.index, "remove");
+      box.append(el("div", { className: "row" }, ));
+      box.lastChild.append(keep, drop);
+    }
+    return box;
+  }));
+  $("wr-questions").hidden = !(w.questions || []).length;
+  $("wr-questions").textContent = (w.questions || []).length ? "Claude asks: " + w.questions.join(" ") + " Answer in the note for Claude and press Write again, or edit the letter." : "";
+  const keywords = w.keywords || [];
+  $("wr-keywords-box").hidden = !keywords.length;
+  $("wr-keywords").replaceChildren(...keywords.map((item) => el("div", { className: item.status === "missing" ? "hint err" : "hint",
+    textContent: `${item.term}${item.must ? " (required)" : ""}: ${item.status === "missing" ? "missing" : "you have it: " + (item.her_line || "")}` })));
+  // Quality record (HQ 2026-12-13): made without a model; under 8 of 10 the job waits for her.
+  const q = w.quality || {};
+  $("wr-quality-box").hidden = !q.line;
+  if (q.line) {
+    const k = q.keywords || {}, c = k.counts || {};
+    const rows = [el("div", { className: q.ok ? "hint" : "hint err", textContent: q.line + "." })];
+    for (const [name, check] of Object.entries(q.checks || {})) {
+      if (check.ok === false) rows.push(el("div", { className: "hint err", textContent: `Not passed: ${check.what}. ${(check.detail || []).join(" | ")}` }));
+    }
+    rows.push(el("div", { className: "hint", textContent: `Requirements: ${c.in_ad || 0} in the ad, ${c.found || 0} found by Claude, ${c.has || 0} she has, ${c.missing || 0} missing.` }));
+    const one = [["only Claude", k.only_claude], ["only the app's reader", k.only_reader], ["only the check", k.only_check]]
+      .filter(([, list]) => (list || []).length).map(([who, list]) => `${who}: ${list.join("; ")}`);
+    if (one.length) rows.push(el("div", { className: "hint", textContent: "Found by one side only: " + one.join(". ") }));
+    for (const use of q.use || []) rows.push(el("div", { className: use.where === "nowhere" ? "hint err" : "hint", textContent: `${use.term}: ${use.where}` }));
+    if ((q.cv_changes || []).length) rows.push(el("div", { className: "hint", textContent: "CV changes: " + q.cv_changes.join(" | ") }));
+    $("wr-quality").replaceChildren(...rows);
+  }
+  const cv = w.cv || {};
+  const cvLinesText = [...(cv.applied || []).map((item) => `${item.where}: ${item.text}`), ...(cv.skipped || []).map((item) => `Not applied: ${item}`)];
+  $("wr-cv-box").hidden = !cvLinesText.length;
+  $("wr-cv").replaceChildren(...cvLinesText.map((line) => el("div", { className: "hint", textContent: line })));
+  $("wr-text").value = w.text || "";
+  $("wr-note").value = "";
+}
+async function writerDecide(index, decision) {
+  try { await api("/api/writer-decide", { id: dialogId, index, decision }); } catch (e) { alert(e.message); return; }
+  await refresh(); await showPackage(dialogId);
+  window.postMessage({jfToExtension:{action:"letter-ready", id:dialogId}}, location.origin);
+}
+$("wr-save").onclick = async () => {
+  try { await api("/api/writer-save", { id: dialogId, text: $("wr-text").value }); } catch (e) { alert(e.message); return; }
+  await refresh(); await showPackage(dialogId);
+  window.postMessage({jfToExtension:{action:"letter-ready", id:dialogId}}, location.origin);
+};
+$("wr-again").onclick = async () => {
+  try { await api("/api/writer-again", { id: dialogId, note: $("wr-note").value }); } catch (e) { alert(e.message); return; }
+  $("dlg").close(); await refresh();
+};
+$("wr-ad-send").onclick = async () => {
+  try { await api("/api/writer-again", { id: dialogId, ad: $("wr-ad").value, note: $("wr-note").value }); } catch (e) { alert(e.message); return; }
+  $("wr-ad").value = ""; $("dlg").close(); await refresh();
+};
+
+let cvId = null;
+const KIND = { "profile":"Profile", "skills-order":"Skills order", "skill-add":"Skill added", "basic-add":"Grundkenntnisse", "bullet-add":"Line added", "bullet-drop":"Line left out", "bullet-order":"Order", "bullet-wording":"Wording", "rephrase":"Reworded" };
+function cvLines(box, lines, marked, cls) {
+  box.replaceChildren(...lines.map((line, index) => el("div", { className: marked.has(index) ? cls : "", textContent: line })));
+}
+function cvRender(data) {
+  cvId = data.id;
+  $("cv-title").textContent = `CV for ${data.title}, ${data.employer}`;
+  const coverage = data.coverage || {}, before = coverage.before || {}, after = coverage.after || {}, now = coverage.now || after;
+  const pages = data.pages || {};
+  $("cv-meta").textContent = `Family ${data.family}, version ${data.cv_version || data.family}${data.approved ? ", approved " + data.approved : ""}. Ad terms your evidence backs that the CV shows: ${before.percent ?? "?"} % in the family CV, ${now.percent ?? "?"} % now (${now.shown ?? "?"} of ${now.backed ?? "?"}). Pages: ${pages.family || "?"} and ${pages.tailored || "?"}.${data.rephrased ? " Reworded once by Claude Haiku." : ""}`;
+  $("cv-frozen").hidden = !data.frozen;
+  const tailoredSet = new Set(data.lines);
+  cvLines($("cv-family"), data.family_lines, new Set(data.family_lines.map((line, i) => tailoredSet.has(line) ? -1 : i)), "gone");
+  cvLines($("cv-tailored"), data.lines, new Set(data.changed), "new");
+  const active = data.changes.filter((c) => c.active).length;
+  $("cv-count").textContent = `(${active} of ${data.changes.length} active)`;
+  $("cv-changes").replaceChildren(...(data.changes.length ? data.changes.map((change) => {
+    const box = el("input", { type: "checkbox", checked: change.active, disabled: data.frozen });
+    box.onchange = async () => {
+      box.disabled = true;
+      try { cvRender(await api("/api/cv-change", { id: cvId, change: change.id, active: box.checked })); refresh(); }
+      catch (e) { alert(e.message); box.checked = !box.checked; box.disabled = false; }
+    };
+    const before = Array.isArray(change.before) ? change.before.join(" | ") : (change.before || "");
+    const after = Array.isArray(change.after) ? change.after.join(" | ") : (change.after || "");
+    const what = change.kind === "bullet-drop" ? `Left out: ${before}` : before && after ? `${before}  →  ${after}` : after || before;
+    return el("label", { className: "cvchange" }, box, el("div", {}, el("div", { className: "what" }, el("b", { textContent: `${KIND[change.kind] || change.kind}: ` }), what), el("div", { className: "why", textContent: change.reason })));
+  }) : [el("p", { className: "hint", textContent: "Nothing to adapt for this ad: the CV is the family CV." })]));
+  const notes = [];
+  if (data.confirm.length) notes.push(`Would serve the ad once you confirm them in your evidence (nachweise.yaml): ${data.confirm.join(", ")}.`);
+  if (data.basic.length) notes.push(`Basic knowledge only, on the Grundkenntnisse line: ${data.basic.join(", ")}.`);
+  if (data.gaps.length) notes.push(`Must-haves without evidence, never added: ${data.gaps.join(", ")}.`);
+  if (data.rejected.length) notes.push(`Reworded lines refused by the checks, your wording stayed: ${data.rejected.length}.`);
+  $("cv-notes").hidden = !notes.length;
+  $("cv-notes").textContent = notes.join(" ");
+  for (const id of ["cv-approve", "cv-undo", "cv-redo"]) $(id).disabled = data.frozen;
+}
+async function showCv(id) {
+  try { cvRender(await api(`/api/cv?id=${encodeURIComponent(id)}`)); if (!$("cvdlg").open) $("cvdlg").showModal(); }
+  catch (e) { alert(e.message); }
+}
+async function cvAll(action) {
+  try { cvRender(await api("/api/cv-all", { id: cvId, action })); refresh(); } catch (e) { alert(e.message); }
+}
+
+let atsId = null;
+const KINDS = { tool:"tool", skill:"skill", task:"task", soft:"soft skill", field:"field of study" };
+// Held-letter fix (2026-12-11): the keyword window shows a held letter with both choices.
+function atsHold() {
+  const p = (state.packages || []).find((item) => item.id === atsId);
+  const held = Boolean(p && p.letter_hold && !p.letter_writing && !(p.letter_marks || []).length);
+  $("ats-hold").hidden = !held;
+  $("ats-hold-text").textContent = held ? "Letter needs you: Claude's drafts did not pass the checks"
+    + (p.letter_reason ? ` (${p.letter_reason})` : "") + ". The form fills without the letter until you choose: " : "";
+}
+function atsRender(data) {
+  atsId = data.id;
+  atsHold();
+  marksBox($("ats-marks"), data.id, data.letter_marks || []);
+  pasteBox($("ats-paste"), data.id, data.ad_unreadable, false);
+  $("ats-title").textContent = `Keywords of the ad: ${data.title}, ${data.employer}`;
+  $("ats-label").textContent = data.label;
+  const est = data.estimate || {}, aft = data.after;
+  const lines = [`Before writing (estimate, no tokens): your confirmed facts back ${est.backed ?? "?"} of ${est.keywords ?? "?"} keywords (${est.percent ?? "?"} %); must-haves ${est.must ? est.must.backed + " of " + est.must.keywords : "?"}.`];
+  if (aft) lines.push(`In the documents written: CV ${aft.cv_percent} %, letter ${aft.letter_percent} %, both together ${aft.both_percent} % of the ad's keywords; must-haves: CV ${aft.must.cv_percent} %, letter ${aft.must.letter_percent} %, both ${aft.must.both_percent} %. Backed must-haves in the CV: ${aft.backed_must_in_cv}.`);
+  else lines.push(data.confirmed ? "The documents are being written or have not been measured yet." : "Press \u201cIch bewerbe mich\u201d to have the CV and the letter written; the shares are measured then.");
+  $("ats-numbers").textContent = lines.join(" ");
+  const ko = data.knockouts || {}, kotext = [];
+  for (const lang of ko.languages || []) if (!lang.met && lang.priority !== "nice") kotext.push(`${lang.name}${lang.level ? " " + lang.level : ""} asked, your level: ${lang.mine || "none recorded"}`);
+  if (ko.years && ko.years.asked && !ko.years.met) kotext.push(`${ko.years.asked} years of experience asked, your CV shows about ${ko.years.have}`);
+  if ((ko.musts || []).length) kotext.push(`marked as required in the ad: ${ko.musts.join(", ")}`);
+  $("ats-knockouts").hidden = !kotext.length;
+  $("ats-knockouts").textContent = kotext.length ? "Knock-out conditions (shown apart, not in the shares): " + kotext.join("; ") + "." : "";
+  $("ats-backed").replaceChildren(...((data.backed || []).length ? data.backed.map((kw) => atsBacked(data, kw)) : [el("span", { className:"hint", textContent:"None yet." })]));
+  $("ats-missing-count").textContent = `(${data.missing.length})`;
+  $("ats-missing").replaceChildren(...(data.missing.length ? data.missing.map((kw) => atsKeyword(data, kw)) : [el("p", { className:"hint", textContent:"Every keyword of this ad is backed by a confirmed fact of yours." })]));
+  const refused = [];
+  if ((data.not_placed || []).length) refused.push(`Given to Claude but not in the documents: ${data.not_placed.map((k) => k.term).join(", ")}.`);
+  if (data.letter_source === "standard" && data.letter_reason && !(data.letter_marks || []).length) refused.push(`Letter: the standard opening and your own two proof paragraphs are used, because ${data.letter_reason}.`);
+  if (data.letter_source === "usual" && data.letter_reason) refused.push(`Letter: written the usual way (opening and fit paragraph by Claude, two proof paragraphs from your bank), because the keyword letter did not pass: ${data.letter_reason}.`);
+  const refusedLines = (data.refused || []).filter((r) => r.id !== "INTRO+FIT");
+  if (refusedLines.length) refused.push(`Lines the checks refused (your wording stayed): ${refusedLines.map((r) => `${r.id}${r.keywords.length ? " (" + r.keywords.join(", ") + ")" : ""}`).join("; ")}.`);
+  $("ats-refused").hidden = !refused.length;
+  $("ats-refused").textContent = refused.join(" ");
+  // Fit warning (Farzad, 2026-12-09): the must-haves no fact of yours backs, before "Write my CV and letter".
+  const unbacked = state && state.queue_order === "chance" ? (data.missing || []).filter((kw) => kw.must) : [];
+  $("ats-fit").hidden = !unbacked.length;
+  $("ats-fit").textContent = unbacked.length ? `Fit check: the ad asks for ${unbacked.length === 1 ? "this must-have" : "these must-haves"} and no confirmed fact of yours backs ${unbacked.length === 1 ? "it" : "them"}: ${unbacked.map((kw) => kw.term + (kw.status === "basic" ? " (basic knowledge only)" : "")).join(", ")}. Claude never writes them. You can still apply.` : "";
+  // Proof relevance (Output quality, 2026-12-10): no proof paragraph of the letter serves a backed must-have.
+  const proofFit = data.proof_fit;
+  $("ats-proof-fit").hidden = !(proofFit && !proofFit.fit);
+  $("ats-proof-fit").textContent = proofFit && !proofFit.fit ? "No example of yours fits this job's requirements: neither proof paragraph of the letter names a must-have your facts back" + ((proofFit.backed || []).length ? ` (${proofFit.backed.join(", ")})` : "") + ". You can still write the letter, or add an example in your setup chat." : "";
+  const proofWarnings = Object.entries((proofFit && proofFit.warnings) || {});
+  $("ats-proof-warnings").hidden = !proofWarnings.length;
+  $("ats-proof-warnings").textContent = proofWarnings.length ? "Fact check warning for a stored paragraph of this letter (it stays in the letter; check the sentence against your fact): " + proofWarnings.map(([key, problems]) => `${key}: ${problems.join("; ")}`).join(" | ") : "";
+  $("ats-rebuild").disabled = data.frozen;
+}
+function atsKeyword(data, kw) {
+  const head = el("div", {}, el("b", { textContent: kw.term }), " ",
+    el("span", { className:"pill", textContent: kw.must ? "must-have" : kw.priority === "nice" ? "nice to have" : "task in the ad" }),
+    kw.jobs > 1 ? el("span", { className:"pill", textContent: `in ${kw.jobs} jobs` }) : "",
+    kw.status === "basic" ? el("span", { className:"pill", textContent:"basic knowledge only" }) : "");
+  const hide = el("button", { textContent:"Not a skill" });
+  const box = el("div", { className:"kw" }, el("div", { className:"row" }, head, hide));
+  hide.onclick = async () => { hide.disabled = true;
+    try { atsRender(await api("/api/ats-not-mine", { id: data.id, concept: kw.concept })); }
+    catch (e) { hide.disabled = false; box.append(el("div", { className:"note error", textContent: e.message })); } };
+  return box;
+}
+function atsBacked(data, kw) {
+  const tick = el("input", { type:"checkbox", checked: kw.send });
+  tick.onchange = async () => { tick.disabled = true;
+    try { atsRender(await api("/api/ats-send", { id: data.id, concept: kw.concept, send: tick.checked })); } catch (e) { tick.checked = !tick.checked; tick.disabled = false; } };
+  tick.dataset.concept = kw.concept;
+  return el("label", { className:"pill", style:"display:inline-flex;gap:4px;margin:2px;cursor:pointer" }, tick, kw.term + (kw.must ? " *" : ""));
+}
+function resetupRender(plan) {
+  const box = $("ats-resetup-box"); box.hidden = false;
+  if (!plan.families.length) { box.replaceChildren(el("p", { className:"hint", textContent: plan.new.length ? "Your family CVs already have the new facts. The letter material is made in the guide chat: tell it \u201cATS re-setup\u201d." : "No new facts to apply yet." })); return; }
+  box.replaceChildren(el("p", { className:"hint", textContent:"Each family CV gets only the new facts you saved, on its skills or Grundkenntnisse line. Approve per family. Then tell the guide chat \u201cATS re-setup\u201d: it turns the facts into letter material with you (workspace/ats_resetup.md)." }),
+    ...plan.families.map((family) => {
+      const ok = el("button", { className:"primary", textContent:`Approve for ${family.family}` });
+      ok.onclick = async () => { try { resetupRender(await api("/api/ats-resetup", { family: family.family, items: family.changes.map((c) => c.item) })); } catch (e) { alert(e.message); } };
+      return el("div", { className:"kw" }, el("b", { textContent: family.family }), el("div", { className:"why", textContent: family.changes.map((c) => `${c.item} \u2192 ${c.line}`).join("; ") }), ok);
+    }));
+}
+function atsMode(confirming) {
+  $("ats-confirm-row").hidden = !confirming; $("ats-confirm-hint").hidden = !confirming; $("ats-normal-row").hidden = confirming;
+  $("ats-confirm").disabled = false; $("ats-prompt-box").hidden = true;
+}
+function atsAd(text) {
+  $("ats-ad").hidden = !text; $("ats-ad").open = false; $("ats-ad-text").textContent = text || "";
+}
+async function showAts(id) {
+  try { atsRender(await api(`/api/ats?id=${encodeURIComponent(id)}`)); atsMode(false); atsAd(""); $("ats-resetup-box").hidden = true; if (!$("atsdlg").open) $("atsdlg").showModal(); }
+  catch (e) { alert(e.message); }
+}
+// ATS Match: open the job page while the app reads its keywords.
+let keywordReview = 0;
+async function openKeywordReview(id) {
+  if ($("atsdlg").open && !$("ats-confirm-row").hidden) return;
+  const review = ++keywordReview;
+  // The window appears at once; the keywords follow (reading them can take a few seconds).
+  atsMode(true); atsAd("");
+  $("ats-title").textContent = "Reading the ad's keywords\u2026"; $("ats-label").textContent = "";
+  $("ats-numbers").textContent = "This takes a few seconds the first time."; $("ats-knockouts").hidden = true;
+  $("ats-backed").replaceChildren(); $("ats-missing").replaceChildren(); $("ats-missing-count").textContent = "";
+  $("ats-refused").hidden = true; $("ats-confirm").disabled = true;
+  if (!$("atsdlg").open) $("atsdlg").showModal();
+  atsId = id;
+  $("ats-confirm").textContent = "Write my CV and letter";
+  const [keywords, opened] = await Promise.allSettled([
+    api(`/api/ats?id=${encodeURIComponent(id)}&fresh=1`),
+    api("/api/open-keyword-review", { id }),
+  ]);
+  if (review !== keywordReview || !$("atsdlg").open) return;
+  if (keywords.status === "fulfilled") {
+    atsRender(keywords.value); atsMode(true); atsAd(keywords.value.ad_text);
+    $("ats-resetup-box").hidden = true;
+  } else {
+    $("ats-title").textContent = "Keywords unavailable";
+    $("ats-numbers").textContent = keywords.reason.message;
+    $("ats-confirm").textContent = "Write my CV and letter without keywords";
+    $("ats-confirm").disabled = false;
+  }
+  if (opened.status === "rejected") $("ats-numbers").textContent += " Job page did not open: " + opened.reason.message;
+}
+$("ats-confirm").onclick = async () => {
+  $("ats-confirm").disabled = true;
+  const send = [...document.querySelectorAll("#ats-backed input[type=checkbox]")].filter((box) => box.checked).map((box) => box.dataset.concept);
+  try {
+    const result = await api("/api/confirm-keywords", { id: atsId, send });
+    window.postMessage({ jfToExtension:{ action:"confirmed", id: atsId, source:"app", ...result } }, location.origin);
+    $("atsdlg").close();
+    alertBox("Claude is writing your CV and cover letter. The extension attaches both to the open form when they are ready.", "note info");
+    $("alerts").lastChild.scrollIntoView({ block:"center" });
+  } catch (e) { $("ats-confirm").disabled = false; alert(e.message); }
+  refresh();
+};
+$("ats-confirm-cancel").onclick = () => { ++keywordReview; $("atsdlg").close(); };
+$("atsdlg").addEventListener("cancel", () => { ++keywordReview; });
+$("ats-prompt").onclick = async () => {
+  try { const r = await api("/api/skills-prompt"); $("ats-prompt-text").value = r.text; $("ats-prompt-box").hidden = false; $("ats-prompt-text").scrollIntoView({ block:"center" }); }
+  catch (e) { alert(e.message); }
+};
+$("ats-prompt-copy").onclick = async () => {
+  try { await navigator.clipboard.writeText($("ats-prompt-text").value); $("ats-prompt-copy").textContent = "Copied"; }
+  catch (e) { $("ats-prompt-text").select(); document.execCommand("copy"); $("ats-prompt-copy").textContent = "Copied"; }
+  setTimeout(() => { $("ats-prompt-copy").textContent = "Copy"; }, 2000);
+};
+
+function render() {
+  const relayCurrent = state.packages.find((p) => p.id === state.current);
+  window.postMessage({ jfToExtension: { action: "current", id: state.current || "", confirmed:Boolean(relayCurrent && relayCurrent.confirmed), confirmed_at:relayCurrent && relayCurrent.confirmed_at || "" } }, location.origin);
+  $("alerts").replaceChildren();
+  $("schedule-prepare").hidden = state.nightly === false;  // Task Scheduler is Windows only: the button is not shown on a Mac
+  $("storage").textContent = state.storage || "";
+  const usage = state.usage || {};
+  $("usage").textContent = `Model tokens: ${usage.today_tokens || 0} today, ${usage.week_tokens || 0} in 7 days, ${usage.per_letter || 0} per letter and ${usage.per_form || 0} per form answer on average.`;
+  const logs = state.forms_logged || {};
+  $("forms-logged").textContent = `Forms logged: ${logs.count || 0}${logs.last ? ` (last: ${logs.last})` : ""}`;
+  const extension = state.extension || {};
+  $("extension-health").className = `note ${extension.connected && !extension.reload ? "info" : "error"}`;
+  $("extension-health").textContent = extension.reload
+    ? `Reload the extension: app files are v${extension.expected}, but Edge is running v${extension.version}. Open edge://extensions, find jobfilter form filler, click Reload, then keep this window open.`
+    : extension.connected
+      ? `Extension connected (v${extension.version}).`
+      : "Extension not connected: open edge://extensions, find jobfilter form filler, click Reload, refresh this jobfilter window, and keep this window open.";
+  $("notices").replaceChildren(...state.notices.slice().reverse().map((n) => el("div", { className: `card note ${n.kind}` }, el("b", { textContent: `${n.time}  ${n.title}` }), el("div", { textContent: n.text }))));
+  const claude = state.writer === "claude";
+  const openai = state.writer === "openai";
+  $("writer-line").textContent = claude
+    ? "Apply next writes only that job's letter through your own Claude plan. A rejected draft is corrected once, then checked standard text is used. Write letters now remains optional."
+    : openai
+      ? "ChatGPT writes through the OpenAI Responses API. Set OPENAI_API_KEY in the environment and restart jobfilter. The key is never stored or logged; without it, standard text is used."
+      : "Letters use the fixed standard text (letter_writer: standard in config.yaml).";
+  renderClaude(claude);
+  $("write").textContent = claude ? "Write letters now (Claude)" : openai ? "Write letters now (ChatGPT)" : "Write letters now";
+  const ready = state.packages.filter((p) => ["needs_hook", "not_submitted", "approved"].includes(p.status) && !p.ready_reason).length;
+  const current = state.packages.find((p) => p.id === state.current);
+  const confirmed = Boolean(current && current.confirmed);
+  $("now").hidden = !current;
+  $("now-title").textContent = current ? `${current.title}, ${current.employer}` : "";
+  $("now-chance").hidden = !(current && current.chance);
+  $("now-chance").textContent = current && current.chance ? chanceText(current.chance) : "";
+  $("now-letter").hidden = !current;
+  $("now-cv").hidden = !(current && current.cv_tailored);
+  $("now-cv").textContent = current && current.cv_tailored ? `CV changes (${current.cv_changes})` : "CV changes";
+  $("now-ats").hidden = !(current && current.cv_tailored && state.ats_match);
+  $("now-confirm").hidden = !current || confirmed;
+  $("now-submitted").hidden = !current || !confirmed;
+  $("now-not-sent").hidden = !current;
+  $("apply-next").hidden = Boolean(current);
+  $("apply-next").disabled = false;
+  const form = state.form_state || {};
+  const letter = state.letter_state || {};
+  const uploadText = (form.upload_lines || []).length
+    ? form.upload_lines.map((item) => `${item.label}: ${(item.files || []).length ? item.files.join(", ") : "none"}${item.why ? ` (${item.why})` : ""}`).join("; ")
+    : (form.uploads || []).map((item) => `${item.label}: ${(item.files || []).join(", ") || item.status}`).join("; ");
+  const uploadWarning = (form.upload_warning ? `Upload warning: ${form.upload_warning}. ` : "")
+    + ((form.no_field || []).length ? `No field on this page for: ${form.no_field.join(", ")} (expected when the form has no such field). ` : "");
+  const changedText = (form.answer_page_changed || []).length
+    ? `Claude did not insert answers because the page changed: ${form.answer_page_changed.join(", ")}. ` : "";
+  $("now-hint").textContent = !current ? "" : !confirmed
+    ? "The form is open and token-free fields and files are being filled. Review the job and press Ich bewerbe mich only when you want jobfilter to spend tokens for this application."
+    : letter.state === "writing"
+    ? state.ats_match
+      ? "Writing your CV and cover letter. The extension attaches both when they are ready."
+      : "Writing your letter now. The form is already open; CV and ordinary attachments can fill while letter-dependent slots wait."
+    : letter.state === "error" || letter.state === "needs_ad" || letter.state === "kept" || (letter.source === "agent" && letter.state === "hold")
+      ? letter.text
+      : form.id !== current.id
+    ? "The form is open in Edge. jobfilter stops when it needs you or when filling and uploads are ready for review."
+    : form.state === "ready"
+      ? `${changedText}${uploadWarning}Stopped for final review: ${form.filled} field(s) filled, ${form.attached} upload slot(s) attached. ${uploadText ? `Files: ${uploadText}. ` : ""}${form.answers_inserted || 0} recurring or open answer(s) inserted. Review the letter and form, submit in Edge yourself, then confirm here.`
+      : `${changedText}${uploadWarning}Stopped because you are needed: ${form.reason || "confirmation, sign-in or CAPTCHA"}. ${uploadText ? `Uploads: ${uploadText}. ` : ""}${(form.open_labels || []).length ? `Open: ${form.open_labels.join(", ")}. ` : ""}Complete it in Edge; jobfilter will continue when the page changes.`;
+  $("now-write-again").hidden = !current || (current.letter_marks || []).length > 0 || !(current.letter_reason || current.letter_error || letter.state === "error" || letter.state === "needs_ad" || letter.state === "kept");
+  if (current?.letter_error) $("now-hint").textContent = "Cover letter missing: " + current.letter_error;
+  if (current && letter.cv_ready_at && shownLetterReady !== current.id + letter.cv_ready_at) {
+    shownLetterReady = current.id + letter.cv_ready_at;
+    window.postMessage({jfToExtension:{action:"reattach", id:current.id}}, location.origin);
+  }
+  const marked = (current?.letter_marks || []).length;
+  if (current?.letter_reason && !marked) $("now-hint").textContent += " Standard letter: " + current.letter_reason;
+  // Output quality, 2026-12-10: a standard letter is held; nothing is uploaded until the person chooses.
+  $("now-standard-ok").hidden = !current || !current.letter_hold || Boolean(marked) || Boolean(current.writer_open);
+  if (current?.letter_hold && current.writer_open) $("now-hint").textContent = `Letter written by Claude. ${current.writer_open} marked item(s) wait for you in the letter window (Letter button); the letter is uploaded when you have decided them.`;
+  else if (current?.letter_hold && state.writer_mode === "agent") $("now-hint").textContent = "This letter was written by the old writer. Press Write again: Claude writes a new letter and the CV changes (one to three minutes).";
+  else if (marked) $("now-hint").textContent = `Letter needs you: ${current.letter_reason}. Press Letter to check them.`;
+  else if (current?.letter_hold) $("now-hint").textContent = "Letter needs you: Claude could not write this letter"
+    + (current.letter_reason ? ` (${current.letter_reason})` : "") + ". The letter is not uploaded until you choose: Write again, or Use the standard letter anyway.";
+  if (current && form.id === current.id && (form.answer_rows || []).length) {
+    $("now-hint").textContent += ` Answers: ${(form.answer_rows || []).map((row) => `${row.label}: ${row.value || row.reason || row.status} (${row.status})`).join("; ")}.`;
+  }
+  if (current && letter.state === "writing" && letterWaiting !== current.id) {
+    // One open request while the letter is written: it returns when the letter is ready, even in a background tab,
+    // whose timers the browser slows down. The refresh then tells the extension (letter-ready).
+    letterWaiting = current.id;
+    api("/api/letter-wait", { id:current.id, seconds:50 }).catch(() => {}).finally(() => { letterWaiting = ""; refresh(); });
+  }
+  if (current && (letter.state === "needs_ad" || (letter.source === "agent" && letter.state === "hold" && letter.ready_at))
+      && shownLetterReady !== `${current.id}:${letter.state}:${letter.ready_at || letter.text}`) {
+    // Writer B: the letter window opens by itself when the ad must be pasted or sentences wait for a decision.
+    shownLetterReady = `${current.id}:${letter.state}:${letter.ready_at || letter.text}`;
+    showPackage(current.id).catch((error) => alert(error.message));
+  }
+  if (current && letter.state === "ready" && letter.ready_at && shownLetterReady !== `${current.id}:${letter.ready_at}`) {
+    shownLetterReady = `${current.id}:${letter.ready_at}`;
+    window.postMessage({ jfToExtension:{ action:"letter-ready", id:current.id } }, location.origin);
+    showPackage(current.id).catch((error) => alert(error.message));
+  }
+  const stale = state.packages.filter((p) => p.status === "opened" && p.id !== state.current).length;
+  $("stale").hidden = !stale;
+  $("stale-text").textContent = `${stale} form(s) are still marked as open from before. Mark those you already submitted as "Submitted" in the list below, then put the rest back in the queue.`;
+  const gated = state.title_gated || [];
+  $("title-gated").hidden = !gated.length;
+  $("title-gated-count").textContent = `${gated.length} job(s) removed by the title filter`;
+  $("title-gated-list").replaceChildren(...gated.map((item) => {
+    const line = el("div", { className:"row" }, el("span", { textContent:`${item.title}, ${item.employer}` }));
+    const restore = el("button", { textContent:"Restore" });
+    restore.onclick = async () => { try { await api("/api/restore-title-gated", { id:item.id }); await refresh(); } catch (e) { alert(e.message); } };
+    line.append(restore); return line;
+  }));
+  renderPrepareNotes(state.prepare_notes || {});
+  $("apply-next").disabled = !ready || state.task.running;
+  $("apply-hint").textContent = current ? "" : ready ? `${ready} ready; they open one at a time.` : "Nothing ready to open.";
+  if (state.profile_problem) alertBox(`Applicant profile: ${state.profile_problem}`, "err");
+  else if (state.profile_missing.length) alertBox(`Empty in your profile, so not filled automatically: ${state.profile_missing.join(", ")}. File: ${state.profile_path}`);
+  if (state.start_date_passed) alertBox("Your earliest start date has passed: update it in the profile", "err");
+  const waiting = state.waiting.length;
+  $("hooks-none").hidden = waiting > 0; $("hooks-todo").hidden = waiting === 0;
+  $("hooks-count").textContent = waiting === 1 ? "1 package is waiting." : `${waiting} packages are waiting.`;
+  renderQueue();
+  renderManual();
+  renderAnswerBank();
+  renderAnswerReview();
+  const task = state.task;
+  $("task-card").hidden = !task.name;
+  $("task-title").replaceChildren(...(task.running ? [el("span", { className: "spin" })] : []), `${TASKS[task.name] || task.name}: ${task.running ? "running" : task.failed ? "ended with an error" : "done"}`);
+  $("task-log").textContent = task.log.join("\n");
+  if (task.steps && task.steps.length) $("task-log").textContent += `\n\nDurations\n${task.steps.map((step) => `${step.step}: ${step.seconds.toFixed(3)}s (${step.items} item(s))`).join("\n")}`;
+  if (task.running) $("task-log").scrollTop = $("task-log").scrollHeight;
+  for (const id of ["auto", "prepare", "pdf", "write", "standard", "add-links", "retry-links"]) $(id).disabled = task.running;
+}
+
+function renderClaude(claude) {
+  $("claude-box").hidden = !claude;
+  if (!claude) return;
+  $("install-cmd").textContent = state.claude_install;
+  $("terminal-name").textContent = state.terminal || "PowerShell";
+  $("login-cmd").textContent = (claudeCheck && claudeCheck.login) || state.claude_login;
+  let text, steps = false;
+  if (!state.claude_installed) {
+    text = "Claude's command line is not set up on this laptop yet. The Code tab of the desktop app does not count: other programs cannot use it. One-time setup:";
+    steps = true;
+  } else if (!claudeCheck || claudeCheck.path !== state.claude_path) {
+    text = `Claude found: ${state.claude_path}. Click "Check Claude" to confirm the sign-in (uses no tokens).`;
+  } else if (claudeCheck.plan) {
+    text = "Claude is ready: signed in with your Claude account.";
+  } else if (claudeCheck.signed_in === null) {
+    text = "Claude found, but its sign-in could not be read. Try \"Write letters now\"; you get a notification if it fails.";
+  } else {
+    text = claudeCheck.signed_in
+      ? `Claude Code is signed in with "${claudeCheck.method}", not your Claude plan, so it could be billed per token. Sign in with your Claude account (step 2).`
+      : "Claude found, but not signed in. Do step 2.";
+    steps = true;
+  }
+  $("claude-status").textContent = text;
+  $("claude-steps").hidden = !steps;
+  for (const li of $("claude-steps").children) li.hidden = false;
+  if (state.claude_installed && steps) $("claude-steps").children[0].hidden = true;  // installed: only the sign-in is missing
+}
+
+// Daily run (Track B, 2026-12-12): the four lists, and the sends she allowed passed on to the extension.
+const relayedSends = new Set();
+function renderToday(summary) {
+  const names = [["sent", "SENT"], ["ready", "READY"], ["for_her", "FOR HER"], ["next", "Next, when you are here"],
+    ["not_today", "Not for you today"], ["failed", "FAILED"]];
+  const has = summary && summary.time;
+  $("today").hidden = !has;
+  if (!has) return;
+  $("today-time").textContent = summary.time.replace("T", " ").slice(0, 16) + (summary.counts && summary.counts.length ? " · " + summary.counts.join(" ") : "");
+  $("today-lists").replaceChildren(...names.map(([key, title]) => {
+    const items = summary[key] || [];
+    const box = el("div", {}, el("b", { textContent: `${title}: ${items.length}` }));
+    for (const item of items) {
+      const line = el("div", { className: "hint", textContent: `${item.employer || item.id}, ${item.title || ""}${item.why ? ": " + item.why : ""}${item.confirmation ? ": „" + item.confirmation + "“" : ""} ` });
+      if (item.letter) { const b = el("button", { textContent: "Letter" }); b.onclick = () => showPackage(item.id).catch((e) => alert(e.message)); line.append(b); }
+      const answer = (choice, label) => {
+        const b = el("button", { textContent: label });
+        b.onclick = async () => {
+          if (choice === "no" && !confirm(`Skip ${item.employer || item.id} for good? It goes to "Nicht beworben" in the tracker.`)) return;
+          try { await api("/api/daily-answer", { id: item.id, answer: choice, by: "window" }); } catch (e) { alert(e.message); }
+          refresh();
+        };
+        line.append(b);
+      };
+      if (key === "ready") { answer("yes", "Yes, send"); answer("no", "No"); answer("later", "Later"); }
+      if (key === "for_her") {
+        const b = el("button", { textContent: "Open form" });
+        b.onclick = async () => { try { await api("/api/open", { id: item.id }); } catch (e) { alert(e.message); } refresh(); };
+        line.append(b);
+        if (/later/.test(item.why || "")) { answer("yes", "Yes, send"); answer("no", "No"); }
+      }
+      if (key === "next") {
+        const b = el("button", { textContent: "Write and fill now" });
+        b.onclick = async () => {
+          try { await api("/api/daily-one", { id: item.id }); b.disabled = true; b.textContent = "Writing, then filling the form in Chrome"; }
+          catch (e) { alert(e.message); }
+        };
+        line.append(b);
+      }
+      if (key === "not_today") {
+        const b = el("button", { textContent: "Apply anyway" });
+        b.onclick = async () => { try { await api("/api/daily-anyway", { id: item.id }); } catch (e) { alert(e.message); } refresh(); };
+        line.append(b);
+      }
+      box.append(line);
+    }
+    return box;
+  }));
+}
+// My search (HQ 2026-12-13): her own settings, in plain words, saved to config.yaml, urls.txt and her profile.
+const MS_WORDS = { "": "as in my setup", none: "none", some: "some", any: "any", yes: "yes", no: "no",
+  entry: "entry", professional: "professional", senior: "senior", lead: "lead" };
+let msState = null;
+async function loadMySearch() {
+  try { msState = await api("/api/my-search"); } catch (e) { return; }
+  const s = msState;
+  $("ms-summary").textContent = `${(s.versions || []).filter((v) => v.on).map((v) => v.label).join(" · ") || "No CV version switched on"} · ${s.city || "?"}, ${s.radius} km · `
+    + `${s.daily_auto} applications per run, a run every ${s.daily_every_hours} hours · minimum chance ${s.daily_min_chance}`;
+  const fill = (id, options, value, words = MS_WORDS) => {
+    $(id).replaceChildren(...options.map((option) => el("option", { value: option, textContent: words[option] ?? (option || "not set") })));
+    $(id).value = value ?? "";
+  };
+  fill("ms-remote", s.options.remote, s.remote); fill("ms-travel", s.options.travel, s.travel);
+  fill("ms-field_sales", s.options.field_sales, s.field_sales); fill("ms-staffing_agencies", s.options.staffing_agencies, s.staffing_agencies);
+  fill("ms-seniority", s.options.seniority, s.seniority);
+  fill("ms-german_level", s.options.language, s.german_level, {}); fill("ms-english_level", s.options.language, s.english_level, {});
+  for (const key of ["city", "radius", "staffing_agency_cap", "salary", "daily_prepare", "daily_auto", "daily_every_hours", "daily_min_chance"]) $("ms-" + key).value = s[key] ?? "";
+  $("ms-avoid_fields").value = (s.avoid_fields || []).join("\n");
+  $("ms-skip_employers").value = (s.skip_employers || []).join("\n");
+  if (s.attachments) showAttachments(s.attachments);
+  $("ms-versions").replaceChildren(...(s.versions || []).map((v) => {
+    const on = el("input", { type: "checkbox", checked: Boolean(v.on) }); on.dataset.code = v.code;
+    const titles = el("textarea", { rows: 2, value: (v.titles || []).join("\n") }); titles.dataset.code = v.code;
+    return el("div", { className: "row" }, el("label", {}, on, ` ${v.label} `), el("label", {}, "Target jobs (one per line)", titles));
+  }));
+}
+function showAttachments(info) {
+  $("ms-attach-explain").replaceChildren(...(info.explain || []).map((line) => el("div", { textContent: line })));
+  $("ms-attachments").replaceChildren(...(info.entries || []).map((entry, i) => {
+    const line = el("div", { className: "row", textContent: info.lines[i] });
+    if (entry.type === "weitere") {
+      const kind = el("select", {}); kind.dataset.file = entry.file;
+      kind.replaceChildren(...msState.options.other_kinds.map((option) => el("option", { value: option, textContent: option })));
+      kind.value = entry.as || "weitere";
+      const label = el("input", { value: entry.label || "", placeholder: "what an employer sees" }); label.dataset.file = entry.file;
+      line.append(el("label", {}, " type ", kind), el("label", {}, " label ", label));
+    }
+    return line;
+  }));
+  $("ms-attach-result").textContent = info.confirmed ? "Confirmed." : "Not confirmed yet: nothing new is sent until you confirm.";
+}
+const otherAttachments = () => Array.from(document.querySelectorAll("#ms-attachments select[data-file]")).map((kind) => ({
+  file: kind.dataset.file, as: kind.value,
+  label: document.querySelector(`#ms-attachments input[data-file="${CSS.escape(kind.dataset.file)}"]`).value }));
+$("ms-attach-confirm").onclick = async () => {
+  try { await api("/api/my-search", { attachments_other: otherAttachments(), attachments_confirm: true }); }
+  catch (e) { $("ms-attach-result").textContent = e.message; return; }
+  loadMySearch();
+};
+$("ms-open").onclick = () => { $("ms-form").hidden = !$("ms-form").hidden; if (!$("ms-form").hidden) loadMySearch(); };
+$("ms-save").onclick = async () => {
+  const body = { versions: (msState.versions || []).map((v) => ({ code: v.code,
+    on: document.querySelector(`#ms-versions input[data-code="${v.code}"]`).checked,
+    titles: document.querySelector(`#ms-versions textarea[data-code="${v.code}"]`).value })) };
+  body.attachments_other = otherAttachments();
+  for (const key of ["city", "radius", "remote", "travel", "field_sales", "staffing_agencies", "staffing_agency_cap", "seniority",
+                     "german_level", "english_level", "salary", "daily_prepare", "daily_auto", "daily_every_hours", "daily_min_chance", "avoid_fields", "skip_employers"]) {
+    body[key] = $("ms-" + key).value;
+  }
+  try { const done = await api("/api/my-search", body); $("ms-result").textContent = "Saved. It counts from the next run."; }
+  catch (e) { $("ms-result").textContent = e.message; return; }
+  loadMySearch();
+};
+loadMySearch();
+function relaySends() {
+  for (const request of state.send_requests || []) {
+    if (relayedSends.has(request.requestId)) continue;
+    relayedSends.add(request.requestId);
+    window.postMessage({ jfToExtension: { action: "send", id: request.id, requestId: request.requestId } }, location.origin);
+  }
+}
+async function refresh() {
+  try {
+    state = await api("/api/state"); render();
+    relaySends();
+    api("/api/daily-summary").then(renderToday).catch(() => {});
+    if ((state.send_requests || []).length) setTimeout(refresh, 1500);
+    if ($("atsdlg").open && atsId) atsHold();
+    // A letter written again for a package that is not the open one: its row changes when the letter is ready.
+    const writing = (state.packages || []).some((p) => p.letter_writing);
+    if (state.task.running || wasRunning || writing) setTimeout(refresh, 1500); wasRunning = state.task.running;
+  }
+  catch (e) { $("alerts").replaceChildren(el("div", { className: "card err", textContent: `The app no longer answers. Is jobfilter still running? If not, double-click the Start file again. (${e.message})` })); }
+}
+async function start(name, extra = {}) { try { await api("/api/task", { name, ...extra }); wasRunning = true; } catch (e) { alert(e.message); } refresh(); }
+
+$("auto").onclick = () => start("auto", { max_ads: Number($("ads").value), limit: Number($("limit").value) });
+$("schedule-prepare").onclick = async () => {
+  if (!confirm("Create a Windows task that runs Prepare every day at 03:00?")) return;
+  try { const result = await api("/api/schedule-prepare", {}); alert(result.skipped ? result.message : `Scheduled ${result.name} at ${result.scheduled}.`); }
+  catch (e) { alert(e.message); }
+};
+$("add-links").onclick = async () => {
+  try {
+    const result = await api("/api/add-links", { text:$("link-text").value });
+    $("link-text").value = ""; wasRunning = true; alertBox(`${result.started} link(s) added.`); refresh();
+  } catch (e) { alert(e.message); }
+};
+$("retry-links").onclick = async () => {
+  try { await api("/api/retry-links", {}); wasRunning = true; refresh(); }
+  catch (e) { alert(e.message); }
+};
+$("write").onclick = () => start("letters");
+$("claude-check").onclick = async () => {
+  $("claude-check").disabled = true;
+  try { claudeCheck = await api("/api/claude-check", {}); } catch (e) { alert(e.message); }
+  $("claude-check").disabled = false;
+  refresh();
+};
+$("doctor").onclick = async () => {
+  $("doctor").disabled = true;
+  const box = $("doctor-results"); box.replaceChildren(el("p", { className:"hint", textContent:"Checking…" }));
+  try {
+    const result = await api("/api/doctor", {}); box.replaceChildren();
+    for (const line of result.lines || []) box.append(el("div", { className:line.status === "OK" ? "good" : "err",
+      textContent:`${line.status} · ${line.name}: ${line.detail}` }));
+  } catch (error) { box.replaceChildren(el("p", { className:"err", textContent:error.message })); }
+  $("doctor").disabled = false;
+};
+for (const button of document.querySelectorAll("button.copy")) {
+  button.onclick = async () => {
+    await navigator.clipboard.writeText($(button.dataset.for).textContent);
+    button.textContent = "Copied"; setTimeout(() => { button.textContent = "Copy"; }, 1200);
+  };
+}
+$("standard").onclick = () => start("letters", { standard: true });
+async function next(done, outcome) {
+  // The next package may be outside the extension's window: the app prepares it first (Winnability 3).
+  const button = $("apply-next"), label = button.textContent;
+  button.disabled = true; button.textContent = "Preparing the next package\u2026";
+  try { await nextOpen(done, outcome); }
+  finally { button.textContent = label; button.disabled = false; refresh(); }
+}
+async function nextOpen(done, outcome) {
+  if (state.ats_match) {
+    let r = null;
+    try { r = await api("/api/apply-next", { ...(done ? { done, outcome } : {}), open: false }); if (r.tracker_note) alert(r.tracker_note); }
+    catch (e) { alert(e.message); }
+    if (r?.error) alert(`${r.error}\nPress Apply next to try again.`);
+    else if (r?.review_keywords) await openKeywordReview(r.next);
+    else if (r?.next) {
+      try { await api("/api/open", { id: r.next }); } catch (e) { alert(e.message); }
+    }
+    refresh();
+    return;
+  }
+  try {
+    const r = await api("/api/apply-next", done ? { done, outcome } : {});
+    if (r.error) alert(`${r.error}\nPress Apply next to try again.`);
+    if (r.tracker_note) alert(r.tracker_note);
+  }
+  catch (e) { alert(e.message); }
+}
+async function confirmApply(id, requestId = "", source = "app") {
+  let result = null;
+  try {
+    result = await api("/api/confirm-apply", { id });
+    window.postMessage({ jfToExtension:{ action:"confirmed", id, requestId, source, ...result } }, location.origin);
+  } catch (e) {
+    if (source === "panel") window.postMessage({ jfToExtension:{ action:"confirmed", id, requestId, source, error:e.message } }, location.origin);
+    else alert(e.message);
+  }
+  await refresh();
+  return result;
+}
+$("apply-next").onclick = () => next();
+$("requeue").onclick = async () => {
+  if (!confirm("Put every form still marked as open back in the queue? Mark the ones you already submitted first.")) return;
+  try { const r = await api("/api/requeue-open", {}); if (r.tracker_note) alert(r.tracker_note); } catch (e) { alert(e.message); }
+  refresh();
+};
+$("now-submitted").onclick = () => {
+  if (confirm("Did you complete the final submission on the employer portal?")) next(state.current, "submitted");
+};
+// Held-letter fix (2026-12-11): on to the next form without recording anything; this one stays open in the queue.
+$("now-not-sent").onclick = () => next(state.current, "not_sent");
+$("now-confirm").onclick = () => confirmApply(state.current);
+$("now-skip").onclick = () => { if (confirm("Skip this job for good?")) next(state.current, "skipped"); };
+$("now-later").onclick = () => next(state.current, "later");
+$("now-again").onclick = async () => { try { await api("/api/open", { id: state.current }); } catch (e) { alert(e.message); } refresh(); };
+// Held-letter fix (2026-12-11): the two choices for a held letter work from the "now" area, the package row and the
+// keyword window, in every state before submission; the extension gets the letter at its next Fill.
+async function releaseLetter(id) {
+  try { await api("/api/letter-standard-ok", { id }); } catch (e) { alert(e.message); return; }
+  await refresh();
+  // Every tab of this package fills again, now with the letter (the extension matches the package id).
+  window.postMessage({jfToExtension:{action:"letter-ready", id}}, location.origin);
+}
+async function writeAgain(id) {
+  if (state.writer_mode === "agent") {
+    // Writer B: a new Claude Code session for this job; the letter window opens when it is ready.
+    try { await api("/api/writer-again", { id }); } catch (e) { alert(e.message); }
+    await refresh();
+    return;
+  }
+  if (state.packages.find((p) => p.id === id)?.letter_error || (state.letter_state?.state === "error" && state.current === id)) {
+    // In every state before submission (Held-letter fix, 2026-12-11; before, only while the letter was missing).
+    try { await api("/api/letter-retry", { id }); } catch (e) { alert(e.message); }
+    await refresh();
+    return;
+  }
+  await showPackage(id);
+  if (!$("dlg-writer").hidden) { $("wr-note").focus(); return; }
+  $("dlg-rewrite").click();
+}
+$("now-write-again").onclick = () => writeAgain(state.current);
+$("now-standard-ok").onclick = () => releaseLetter(state.current);
+$("ats-write-again").onclick = () => { const id = atsId; $("atsdlg").close(); writeAgain(id); };
+$("ats-standard-ok").onclick = async () => { await releaseLetter(atsId); atsHold(); };
+$("now-letter").onclick = () => showPackage(state.current);
+$("now-cv").onclick = () => showCv(state.current);
+// Messages from the jobfilter extension. Claude and disk access stay in this local app.
+window.addEventListener("message", async (event) => {
+  if (event.source !== window || !event.data || !event.data.jfFromExtension) return;
+  const message = event.data.jfFromExtension;
+  if (message.action === "pong") { try { await api("/api/extension-pong", { version:message.version || "" }); await refresh(); } catch (e) {} return; }
+  if (message.action === "chat") {
+    let result;
+    try { result = await api("/api/chat", { id:message.id || "", message:message.message || "", history:message.history || [] }); }
+    catch (e) { result = { error:e.message }; }
+    window.postMessage({ jfToExtension: { action:"chat-answer", requestId:message.requestId || "", ...result } }, location.origin);
+    return;
+  }
+  if (message.action === "claude-check") {
+    try {
+      const result = await api("/api/claude-check", {});
+      window.postMessage({ jfToExtension: { action:"claude-status", requestId:message.requestId || "", connected:true, writer:state.writer, ...result } }, location.origin);
+    } catch (e) {
+      window.postMessage({ jfToExtension: { action:"claude-status", requestId:message.requestId || "", error:e.message } }, location.origin);
+    }
+    return;
+  }
+  if (message.action === "answers-inserted") { try { await api("/api/answers-inserted", message); await refresh(); } catch (e) {} return; }
+  if (message.action === "save-answer-bank") {
+    try {
+      const result = await api("/api/answer-bank-save", message);
+      window.postMessage({ jfToExtension: { action:"answer-bank-saved", requestId:message.requestId || "", result } }, location.origin);
+      await refresh();
+    } catch (e) {
+      window.postMessage({ jfToExtension: { action:"answer-bank-saved", requestId:message.requestId || "", error:e.message } }, location.origin);
+    }
+    return;
+  }
+  if (message.action === "outcome") {
+    if (message.outcome === "submitted" && !confirm("Did you complete the final submission on the employer portal?")) return;
+    return next(message.id, message.outcome);
+  }
+  if (message.action === "write-again") return writeAgain(message.id);
+  if (message.action === "confirm") return confirmApply(message.id, message.requestId || "", message.source || "app");
+  if (message.action === "form-state" || message.action === "fill-result") {
+    try {
+      await api("/api/form-state", message);
+      await refresh();
+      const pkg = state.packages.find((p) => p.id === message.id);
+      if (!state.ats_match || !pkg?.cv_tailored || (pkg.confirmed && state.letter_state?.state !== "writing")) {
+        await showPackage(message.id);
+      }
+    } catch (e) { alert(e.message); }
+    return;
+  }
+  if (message.action === "questions") {
+    try {
+      const result = await api("/api/answer", {
+        id: message.id, tabId: message.tabId, fields: message.fields || [],
+        instruction: message.instruction || "", force:Boolean(message.force), mode:message.mode || "answer",
+        source:message.source || "automatic", allow_optional:message.source === "panel",
+      });
+      await api("/api/form-answer-result", { id:message.id, answers:result.answers || [], suggestions:result.suggestions || [], rejected:result.rejected || {}, needs_bank:result.needs_bank || [] });
+      window.postMessage({ jfToExtension: {
+        action: "answers", id:message.id, tabId: message.tabId, answers: result.answers || [],
+        suggestions:result.suggestions || [],
+        rejected:result.rejected || {}, needs_bank:result.needs_bank || [], yours:result.yours || [], reason:result.reason || "", kind:result.kind || "",
+        model:result.model || "haiku", requestId:message.requestId || "", source:message.source || "automatic",
+        pageKey:message.pageKey || "", fields:(message.fields || []).map((field) => ({ uid:field.uid, label:field.label })),
+      } }, location.origin);
+      if (result.reason) alertBox(`Open form questions: ${result.reason}`);
+    } catch (e) {
+      window.postMessage({ jfToExtension: {
+        action:"answers", id:message.id, tabId:message.tabId, answers:[], reason:e.message,
+        requestId:message.requestId || "", source:message.source || "automatic", pageKey:message.pageKey || "",
+        fields:(message.fields || []).map((field) => ({ uid:field.uid, label:field.label })),
+      } }, location.origin);
+    }
+    return;
+  }
+  if (message.action === "map-fields") {
+    // Form agent (setting form_agent): the stored mapping, or one Claude Haiku request after "Ich bewerbe mich".
+    let result;
+    try {
+      result = await api("/api/form-map", { id:message.id, portal:message.portal || "", host:message.host || "", fields:message.fields || [] });
+    } catch (e) { result = { mapping:{}, source:"error", reason:e.message }; }
+    window.postMessage({ jfToExtension: {
+      action:"mapping", id:message.id, tabId:message.tabId, pageKey:message.pageKey || "", requestId:message.requestId || "",
+      origin:message.origin || "automatic", ...result,
+    } }, location.origin);
+    return;
+  }
+  if (message.action === "map-correct") {
+    let result;
+    try {
+      result = await api("/api/form-map-correct", { portal:message.portal || "", host:message.host || "", identity:message.identity || "",
+        key:message.key || "", type:message.type || "", label:message.label || "" });
+    } catch (e) { result = { saved:false, reason:e.message }; }
+    window.postMessage({ jfToExtension: { action:"mapping-corrected", requestId:message.requestId || "", origin:"panel", ...result } }, location.origin);
+    return;
+  }
+  if (message.action === "observe") {
+    try { await api("/api/observe", message); } catch (e) { /* learning must never interrupt a form */ }
+    return;
+  }
+  if (message.action === "send-result") {
+    try { await api("/api/send-result", message); } catch (e) { /* recorded by the next request */ }
+    refresh();
+    return;
+  }
+  if (message.action === "log") {
+    try { await api("/api/form-log", message); }
+    catch (e) {
+      if (!formLogErrorShown) { formLogErrorShown = true; alertBox(`Form learning log could not be saved: ${e.message}`, "err"); }
+    }
+    return;
+  }
+  if (message.action === "contact") {
+    try { await api("/api/contact", { id: message.id, email: message.email || "", link: message.link || "" }); } catch (e) { alert(e.message); }
+    refresh();
+  }
+});
+$("prepare").onclick = () => start("prepare", { max_ads: Number($("ads").value), limit: Number($("limit").value) });
+$("pdf").onclick = () => start("pdf");
+$("tracker").onclick = () => api("/api/tracker", {}).then((r) => { if (r.tracker_note) alert(r.tracker_note); }).catch((e) => alert(e.message));
+$("dlg-close").onclick = () => $("dlg").close();
+$("cv-close").onclick = () => $("cvdlg").close();
+$("now-ats").onclick = () => showAts(state.current);
+$("ats-close").onclick = () => $("atsdlg").close();
+$("ats-rebuild").onclick = async () => {
+  $("ats-rebuild").disabled = true;
+  try { const data = await api("/api/ats-rebuild", { id: atsId }); atsRender(data); $("ats-refused").hidden = false; $("ats-refused").textContent = data.writing ? "Building again: the CV is rebuilt, Claude writes the lines and the letter now. Open Keywords again in a minute." : "The CV was rebuilt with your facts."; refresh(); }
+  catch (e) { alert(e.message); }
+  $("ats-rebuild").disabled = false;
+};
+
+$("cv-approve").onclick = () => cvAll("approve");
+$("cv-undo").onclick = () => cvAll("undo");
+$("cv-redo").onclick = () => cvAll("redo");
+$("dlg-folder").onclick = () => api("/api/folder", { id: dialogId }).catch((e) => alert(e.message));
+$("dlg-word").onclick = () => api("/api/letter-open", { id: dialogId }).catch((e) => alert(e.message));
+$("dlg-save").onclick = async () => {
+  try {
+    const result = await api("/api/letter-save", { id:dialogId, intro:$("dlg-intro").value, company_paragraph:$("dlg-company").value });
+    $("dlg-warnings").hidden = !result.warnings.length;
+    $("dlg-warnings").textContent = result.warnings.length ? `Saved. Please review these warnings:\n• ${result.warnings.join("\n• ")}` : "";
+    $("dlg-letter").textContent = result.paragraphs.join("\n\n");
+    window.postMessage({ jfToExtension: { action:"reattach", id:dialogId } }, location.origin);
+    if (result.reopen) alert("Saved and the extension was told to re-attach. If the portal keeps the old file, re-open the form.");
+  } catch (e) { alert(e.message); }
+};
+$("dlg-rewrite").onclick = async () => {
+  try {
+    const result = await api("/api/letter-rewrite", { id:dialogId });
+    if (!result.warnings.length) { $("dlg-intro").value = result.intro; $("dlg-company").value = result.company_paragraph; }
+    $("dlg-warnings").hidden = !result.warnings.length;
+    $("dlg-warnings").textContent = result.warnings.length ? `Claude draft warnings:\n• ${result.warnings.join("\n• ")}` : "Claude draft loaded for review. Nothing has been saved yet.";
+  } catch (e) { alert(e.message); }
+};
+window.addEventListener("focus", refresh);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
+// Tells the app that its window is open; closing the window stops the app.
+const ping = () => api("/api/ping", {}).catch(() => {});
+ping(); setInterval(ping, 20000); setInterval(refresh, 30000);
+// Quit without Task Manager (Track B, HQ 2026-12-12). "Start jobfilter" starts it again.
+$("quit-app").onclick = async () => {
+  if (!confirm("Stop jobfilter? Work in progress is stopped. Start it again with the Start jobfilter file.")) return;
+  try { await api("/api/quit", {}); } catch (e) { alert(e.message); return; }
+  document.querySelector("main").replaceChildren(el("h1", { textContent: "jobfilter has stopped" }),
+    el("p", { textContent: "You can close this window. To start again, double-click Start jobfilter in the folder." }));
+};
+window.addEventListener("pagehide", () => navigator.sendBeacon(`/api/bye?t=${encodeURIComponent(TOKEN)}`, "{}"));
+refresh();
+function extensionPing() { if (!document.hidden) window.postMessage({ jfToExtension:{ action:"ping" } }, location.origin); }
+extensionPing();
+setInterval(extensionPing, 30000);
+document.addEventListener("visibilitychange", extensionPing);
+</script>
+</body>
+</html>

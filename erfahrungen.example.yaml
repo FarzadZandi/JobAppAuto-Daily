@@ -1,0 +1,179 @@
+# Experience bank (Erfahrungen). Fictional example person, the same as in nachweise.example.yaml; the details its
+# stories retell (N01-situation, N06-action, ...) are those of tools/bench/story/nachweise.yaml, the example ledger
+# after one session of guide stage 5b.
+# Guide stage 5b writes Job App Docs/erfahrungen.yaml from the details the person confirmed; check it with
+# python tools/check_erfahrungen.py. The app takes a job's proof paragraphs from it (the story) and answers form
+# questions from it (the 50- and 150-word answers) before any model call.
+# One experience per story:
+#   id         short unique name (X01, X02, ...)
+#   title      a short name for the person and the app; never printed
+#   station    id of the work or education entry in lebenslauf_daten.yaml
+#   entries    every ledger id (nachweise.yaml) the experience retells: confirmed T1 entries of this station only
+#   star       situation, task, action, result: sentences in the first person (ich), 40 to 90 words together,
+#              the length of a letter's proof paragraph
+#   bullets    one to three CV lines: verb first, no "ich", at most 180 characters each
+#   answer_50  a form answer of 20 to 50 words; answer_150: 40 to 150 words (a STAR answer)
+# Every sentence is {text, entries}: the ledger ids it retells. Its numbers and tools must be those of these entries,
+# an employer it names their station; an estimate keeps "etwa" or "rund"; a number nobody can confirm is never used.
+# A part that still needs the person is written as "[FEHLT: was fehlt]" and is not used until it is filled.
+experiences:
+  - id: X01
+    title: Prüfung der Vertriebsdaten
+    station: beispiel-analyst
+    entries: [N01, N01-situation, N01-task, N01-action, N01-result]
+    star:
+      situation:
+        - text: "Bei der Beispiel GmbH kommen die Vertriebsdaten aus drei Quellsystemen mit uneinheitlichen Produktschlüsseln."
+          entries: [N01-situation]
+      task:
+        - text: "Meine Aufgabe ist es, die Monatszahlen vor dem Versand an die Vertriebsleitung auf Vollständigkeit zu prüfen."
+          entries: [N01-task]
+      action:
+        - text: "Dafür prüfe ich jeden Monat die Vertriebsdaten von 12 Produktgruppen mit SQL und Python."
+          entries: [N01]
+        - text: "Zusätzlich habe ich Prüfregeln in SQL geschrieben, die fehlende und doppelte Buchungen markieren."
+          entries: [N01-action]
+      result:
+        - text: "Mit diesen Prüfregeln fand ich fehlerhafte Buchungen, die das Controlling vor dem Monatsabschluss korrigierte."
+          entries: [N01-result]
+    bullets:
+      - text: "Prüft monatlich die Vertriebsdaten von 12 Produktgruppen mit SQL-Prüfregeln, die fehlende und doppelte Buchungen markieren."
+        entries: [N01, N01-action]
+      - text: "Fand mit den Prüfregeln fehlerhafte Buchungen, die das Controlling vor dem Monatsabschluss korrigierte."
+        entries: [N01-result]
+    answer_50:
+      - text: "Bei der Beispiel GmbH prüfe ich jeden Monat die Vertriebsdaten von 12 Produktgruppen mit SQL und Python."
+        entries: [N01]
+      - text: "Meine Prüfregeln in SQL markieren fehlende und doppelte Buchungen."
+        entries: [N01-action]
+      - text: "So fand ich fehlerhafte Buchungen, die das Controlling vor dem Monatsabschluss korrigierte."
+        entries: [N01-result]
+    answer_150:
+      - text: "Bei der Beispiel GmbH kommen die Vertriebsdaten aus drei Quellsystemen mit uneinheitlichen Produktschlüsseln."
+        entries: [N01-situation]
+      - text: "Meine Aufgabe ist es, die Monatszahlen vor dem Versand an die Vertriebsleitung auf Vollständigkeit zu prüfen."
+        entries: [N01-task]
+      - text: "Dafür prüfe ich jeden Monat die Vertriebsdaten von 12 Produktgruppen mit SQL und Python."
+        entries: [N01]
+      - text: "Zusätzlich habe ich Prüfregeln in SQL geschrieben, die fehlende und doppelte Buchungen in den Vertriebsdaten aller drei Quellsysteme markieren."
+        entries: [N01-action, N01-situation]
+      - text: "Mit ihnen fand ich fehlerhafte Buchungen, bevor die Monatszahlen an die Vertriebsleitung gingen."
+        entries: [N01-result, N01-task]
+      - text: "Das Controlling korrigierte diese Buchungen vor dem Monatsabschluss."
+        entries: [N01-result]
+  - id: X02
+    title: Monatliche Auswertung automatisiert
+    station: muster-werkstudent
+    entries: [N06, N06-situation, N06-task, N06-action, N06-time, N05]
+    star:
+      situation:
+        - text: "Als ich Werkstudent bei der Muster AG war, entstand die monatliche Auswertung für das Produktmanagement von Hand in mehreren Excel-Dateien."
+          entries: [N06-situation]
+      task:
+        - text: "Ich sollte die monatliche Auswertung schneller und mit weniger Rückfragen bereitstellen."
+          entries: [N06-task]
+      action:
+        - text: "Im Sommer 2024 führte ich die Daten mit pandas in einem Python-Skript zusammen, das sie automatisch prüfte und danach jeden Monat lief."
+          entries: [N06-action, N06-time]
+      result:
+        - text: "Die Bearbeitungszeit der monatlichen Auswertung verkürzte sich dadurch um rund 20 %."
+          entries: [N06]
+    bullets:
+      - text: "Führte die Daten der monatlichen Auswertung mit pandas in einem Python-Skript zusammen und prüfte sie automatisch."
+        entries: [N06-action, N06]
+      - text: "Verkürzte die Bearbeitungszeit der monatlichen Auswertung für das Produktmanagement um rund 20 %."
+        entries: [N06]
+    answer_50:
+      - text: "Bei der Muster AG entstand die monatliche Auswertung für das Produktmanagement von Hand in mehreren Excel-Dateien."
+        entries: [N06-situation]
+      - text: "Ich führte die Daten mit pandas in einem Python-Skript zusammen und prüfte sie automatisch."
+        entries: [N06-action]
+      - text: "Die Bearbeitungszeit der Auswertung verkürzte sich dadurch um rund 20 %."
+        entries: [N06]
+    answer_150:
+      - text: "Als ich Werkstudent bei der Muster AG war, entstand die monatliche Auswertung für das Produktmanagement von Hand in mehreren Excel-Dateien."
+        entries: [N06-situation]
+      - text: "Ich sollte die monatliche Auswertung schneller und mit weniger Rückfragen bereitstellen."
+        entries: [N06-task]
+      - text: "Im Sommer 2024 führte ich die Daten mit pandas in einem Python-Skript zusammen und prüfte sie automatisch."
+        entries: [N06-action, N06-time]
+      - text: "Das Skript lief danach jeden Monat."
+        entries: [N06-time]
+      - text: "Vorher bereinigte ich die strukturierten Datensätze mit pandas und dokumentierte die Qualitätsprüfungen."
+        entries: [N05]
+      - text: "Die Bearbeitungszeit der monatlichen Auswertung für das Produktmanagement verkürzte sich dadurch um rund 20 %."
+        entries: [N06]
+  - id: X03
+    title: Übungsdaten für Tutorien in Statistik
+    station: uni-hilfskraft
+    entries: [N08, N08-situation, N08-task, N08-action, N08-result]
+    star:
+      situation:
+        - text: "An der Beispieluniversität nutzten die Übungen in Statistik Beispieldaten ohne Bezug zur Praxis."
+          entries: [N08-situation]
+      task:
+        - text: "Als studentische Hilfskraft sollte ich die Tutorien in Statistik vorbereiten und die Fragen der Studierenden beantworten."
+          entries: [N08-task]
+      action:
+        - text: "Ich erstellte dafür Übungsdaten aus anonymisierten Messwerten eines Forschungsprojekts des Lehrstuhls."
+          entries: [N08-action]
+        - text: "Mit diesen Übungsdaten betreute ich die Tutorien in Statistik für 25 Studierende pro Semester."
+          entries: [N08]
+      result:
+        - text: "Die vorbereiteten Übungsdaten wurden im folgenden Semester weiter genutzt."
+          entries: [N08-result]
+    bullets:
+      - text: "Bereitete Übungsdaten aus anonymisierten Messwerten vor und betreute Tutorien in Statistik für 25 Studierende pro Semester."
+        entries: [N08, N08-action]
+    answer_50:
+      - text: "An der Beispieluniversität erstellte ich Übungsdaten aus anonymisierten Messwerten eines Forschungsprojekts."
+        entries: [N08-action]
+      - text: "Mit ihnen betreute ich die Tutorien in Statistik für 25 Studierende pro Semester."
+        entries: [N08]
+      - text: "Die vorbereiteten Übungsdaten wurden im folgenden Semester weiter genutzt."
+        entries: [N08-result]
+    answer_150:
+      - text: "[FEHLT: eine längere Antwort, sobald die Person mehr über die Tutorien erzählt hat]"
+        entries: []
+  - id: X04
+    title: Anwenderbetreuung nach der ERP-Einführung
+    station: handel-erp
+    entries: [N09, N09-situation, N09-task, N09-action, N09-result]
+    star:
+      situation:
+        - text: "Bei der Beispiel Handels GmbH hatten nach der Einführung eines neuen ERP-Systems viele Anwender im Einkauf Fragen zur Pflege der Stammdaten."
+          entries: [N09-situation]
+      task:
+        - text: "Als Anwendungsbetreuer ERP war ich für die Fragen der Anwender und die Stammdaten im Einkauf zuständig."
+          entries: [N09-task]
+      action:
+        - text: "Ich betreute rund 150 Anwender im ERP-System, erstellte Anleitungen für häufige Fragen und schulte neue Anwender."
+          entries: [N09, N09-action]
+      result:
+        - text: "Nach den Schulungen stellten die Anwender im Einkauf deutlich weniger Rückfragen."
+          entries: [N09-result]
+    bullets:
+      - text: "Betreute rund 150 Anwender im ERP-System und schulte neue Anwender mit eigenen Anleitungen für häufige Fragen."
+        entries: [N09, N09-action]
+      - text: "Pflegte die Stammdaten für den Einkauf im ERP-System."
+        entries: [N09]
+    answer_50:
+      - text: "Bei der Beispiel Handels GmbH betreute ich rund 150 Anwender im ERP-System."
+        entries: [N09]
+      - text: "Nach der Einführung des neuen ERP-Systems erstellte ich Anleitungen für häufige Fragen und schulte neue Anwender."
+        entries: [N09-action, N09-situation]
+      - text: "Danach stellten die Anwender im Einkauf deutlich weniger Rückfragen."
+        entries: [N09-result]
+    answer_150:
+      - text: "Bei der Beispiel Handels GmbH hatten nach der Einführung eines neuen ERP-Systems viele Anwender im Einkauf Fragen zur Pflege der Stammdaten."
+        entries: [N09-situation]
+      - text: "Als Anwendungsbetreuer ERP war ich für die Fragen der Anwender und die Stammdaten im Einkauf zuständig."
+        entries: [N09-task]
+      - text: "Ich betreute rund 150 Anwender im ERP-System und pflegte die Stammdaten für den Einkauf."
+        entries: [N09]
+      - text: "Dafür erstellte ich Anleitungen für häufige Fragen."
+        entries: [N09-action]
+      - text: "Neue Anwender schulte ich selbst im ERP-System."
+        entries: [N09-action]
+      - text: "Nach den Schulungen stellten die Anwender im Einkauf deutlich weniger Rückfragen."
+        entries: [N09-result]

@@ -1,0 +1,18 @@
+# Evidence ledger of the fictional benchmark persona: the fifteen rows of ledger.json in the format of
+# nachweise.example.yaml (same claims, same tiers). Basic knowledge (tier2_skills): Power BI, NMF.
+entries:
+  - {id: E01, station: beispiel-werkstudent, statement: "Prüfte Datenqualität", tier: T1, source: fictional_cv, confirmed: "2026-11-18"}
+  - {id: E02, station: beispiel-werkstudent, statement: "Erstellte Berichte", tier: T1, source: fictional_cv, confirmed: "2026-11-18"}
+  - {id: E03, station: "", statement: "Nutzte Python", tools: [Python], tier: T1, source: fictional_project, confirmed: "2026-11-18"}
+  - {id: E04, station: "", statement: "Nutzte SQL", tools: [SQL], tier: T1, source: fictional_project, confirmed: "2026-11-18"}
+  - {id: E05, station: beispiel-werkstudent, statement: "Nutzte Excel", tools: [Excel], tier: T1, source: fictional_cv, confirmed: "2026-11-18"}
+  - {id: E06, station: "", statement: "Analysierte Nachfrage", tier: T1, source: fictional_project, confirmed: "2026-11-18"}
+  - {id: E07, station: "", statement: "Dokumentierte Annahmen", tier: T1, source: fictional_project, confirmed: "2026-11-18"}
+  - {id: E08, station: beispiel-werkstudent, statement: "Stimmte Ergebnisse ab", tier: T1, source: fictional_cv, confirmed: "2026-11-18"}
+  - {id: E09, station: "", statement: "Kennt Power BI", tools: [Power BI], tier: T2, source: fictional_course, confirmed: "2026-11-18"}
+  - {id: E10, station: "", statement: "Deutsch C1", tier: T1, source: fictional_certificate, confirmed: "2026-11-18"}
+  - {id: E11, station: "", statement: "Englisch C1", tier: T1, source: fictional_certificate, confirmed: "2026-11-18"}
+  - {id: E12, station: "", statement: "Projektkoordination", tier: T1, source: fictional_project, confirmed: "2026-11-18"}
+  - {id: E13, station: "", statement: "Prozessanalyse", tier: T1, source: fictional_project, confirmed: "2026-11-18"}
+  - {id: E14, station: beispiel-werkstudent, statement: "Stakeholderkommunikation", tier: T1, source: fictional_cv, confirmed: "2026-11-18"}
+  - {id: E15, station: "", statement: "NMF Grundkenntnisse", tools: [NMF], tier: T2, source: fictional_course, confirmed: "2026-11-18"}

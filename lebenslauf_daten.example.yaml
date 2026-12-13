@@ -1,0 +1,111 @@
+# Structured CV data for application forms. Fictional example person.
+# Copy to Job App Docs/lebenslauf_daten.yaml (private). Guide stage 6 writes it from the master CV, Teil A.
+# The browser extension fills work-experience, education, skill and language entries of forms with it.
+# Rules: most recent entry first; dates as MM/JJJJ (JJJJ alone if only the year is known);
+# current: yes means no end date; texts in formal German, exactly as in the CV; only facts with evidence.
+# id: short lowercase name of the station, unique in the file; nachweise.yaml (the evidence ledger) and the
+# CV selection files point to it. Without an id the app derives one from employer and start.
+# skills: applied skills only, never Grundkenntnisse (tier2_skills of the answer bank).
+# languages: level A1, A2, B1, B2, C1, C2 or Muttersprache; Deutsch and Englisch as in the profile.
+work:
+  - id: "beispiel-analyst"
+    title: "Analyst"
+    employer: "Beispiel GmbH"
+    city: "Stuttgart"
+    country: "Deutschland"
+    start: "04/2025"
+    end: ""
+    current: yes
+    description:
+      - "Aufbereitung und Prüfung von Vertriebsdaten mit SQL und Python"
+      - "Aufbau wiederkehrender Berichte für den Vertrieb"
+      - "Abstimmung von Kennzahlen mit dem Controlling"
+  - id: "muster-werkstudent"
+    title: "Werkstudent Datenanalyse"
+    employer: "Muster AG"
+    city: "Mannheim"
+    country: "Deutschland"
+    start: "10/2023"
+    end: "03/2025"
+    current: no
+    description:
+      - "Bereinigung strukturierter Datensätze und Dokumentation der Qualitätsprüfungen"
+      - "Erstellung von Auswertungen für das Produktmanagement"
+  - id: "logistik-praktikum"
+    title: "Praktikant Business Intelligence"
+    employer: "Beispiel Logistik GmbH"
+    city: "Hamburg"
+    country: "Deutschland"
+    start: "03/2023"
+    end: "08/2023"
+    current: no
+    description:
+      - "Mitarbeit an Dashboards zur Auslastung der Lagerstandorte"
+  - id: "uni-hilfskraft"
+    title: "Studentische Hilfskraft"
+    employer: "Beispieluniversität"
+    city: "Musterstadt"
+    country: "Deutschland"
+    start: "04/2022"
+    end: "02/2023"
+    current: no
+    description:
+      - "Vorbereitung von Übungsdaten und Betreuung von Tutorien in Statistik"
+  - id: "handel-erp"
+    title: "Anwendungsbetreuer ERP"
+    employer: "Beispiel Handels GmbH"
+    city: "Köln"
+    country: "Deutschland"
+    start: "08/2015"
+    end: "09/2021"
+    current: no
+    description:
+      - "Betreuung der Anwender im ERP-System"
+      - "Pflege von Stammdaten und Erstellung von Auswertungen für den Einkauf"
+education:
+  - id: "master-data-science"
+    degree: "M.Sc."
+    field: "Data Science"
+    school: "Beispieluniversität"
+    city: "Musterstadt"
+    country: "Deutschland"
+    start: "10/2022"
+    end: "03/2025"
+    grade: "1,7"
+  - id: "bachelor-informatik"
+    degree: "B.Sc."
+    field: "Informatik"
+    school: "Hochschule Beispielstadt"
+    city: "Köln"
+    country: "Deutschland"
+    start: "10/2011"
+    end: "07/2015"
+    grade: "2,3"
+  - id: "abitur"
+    degree: "Abitur"
+    field: ""
+    school: "Beispiel-Gymnasium"
+    city: "Köln"
+    country: "Deutschland"
+    start: "08/2002"
+    end: "06/2011"
+    grade: "2,4"
+skills:
+  - "Python"
+  - "SQL"
+  - "pandas"
+  - "scikit-learn"
+  - "Git"
+  - "Tableau"
+  - "Excel"
+  - "Statistik"
+  - "Datenvisualisierung"
+languages:
+  - language: "Türkisch"
+    level: "Muttersprache"
+  - language: "Deutsch"
+    level: "B2"
+  - language: "Englisch"
+    level: "C1"
+  - language: "Französisch"
+    level: "A2"
