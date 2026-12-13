@@ -287,7 +287,8 @@ def build(folder: Path, config, context: Mapping[str, Any] | None = None) -> dic
     put("letter_form", not long_paragraphs and not twice, long_paragraphs + [f"twice: {sentence}" for sentence in twice])
     facts = []
     recipient = letter.get("recipient") or {}
-    if not same(recipient.get("company"), manifest.get("employer")):
+    if not (same(recipient.get("company"), manifest.get("employer"))
+            or fold(recipient.get("company")).strip() == fold(manifest.get("employer")).strip()):   # "AB SE" = "AB SE"
         facts.append(f"recipient „{recipient.get('company')}“, employer „{manifest.get('employer')}“")
     from .agentwriter import _job_brief
     try:
@@ -344,6 +345,9 @@ def build(folder: Path, config, context: Mapping[str, Any] | None = None) -> dic
     }
     lists = record["keywords"]
     lists["counts"]["in_ad"] = len(lists["claude"]) + len(lists["only_reader"]) + len(lists["only_check"])
+    fixed_pass = _json(out / "repair.json")
+    if fixed_pass:
+        record["repair"] = fixed_pass   # the second pass: checks, before, after, tokens (HQ 13 Dec late, item 2)
     from .agentwriter import write_json
     write_json(folder / "quality.json", record)
     return record

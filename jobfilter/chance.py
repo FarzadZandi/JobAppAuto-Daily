@@ -51,7 +51,7 @@ from typing import Any, Iterable, Mapping, Sequence
 
 from .keywords import LANGUAGE_NAMES, Extraction, fold, heading, raw_lines
 
-VERSION = "2026-12-13"   # MS Office, CRM and customer-care equivalents (HQ 2026-12-13)
+VERSION = "2026-12-13b"   # equivalents (HQ 2026-12-13) and the ad reader without noise (13 Dec late)
 PARTS = ("must", "experience", "language", "degree", "closeness")
 # The start values of the task (Farzad and HQ, 2026-12-09). HQ's review (2026-12-10) set the weights back to them and
 # decided the language caps; the remaining values below were tuned on the tuning set of tools/bench/chance.py only.

@@ -202,7 +202,7 @@ def sort_package(application_id: str, info: dict[str, Any]) -> tuple[str, str]:
         return "for_her", "; ".join(named)
     if info.get("route") == "email":
         if info.get("draft"):
-            return "for_her", "e-mail draft ready: open and send"
+            return "for_her", "e-mail ready: open and send"
         return "for_her", "e-mail draft: " + str(info.get("draft_reason") or "not built")
     result = info.get("form_result")
     if isinstance(result, dict):
@@ -316,6 +316,31 @@ def release_run(folder: Path) -> None:
             _running(folder).unlink()
     except (OSError, ValueError):
         pass
+
+
+_LEGAL = re.compile(r"\b(?:gmbh|ag|se|kg|kgaa|ohg|ug|co|mbh|e\.?\s?v|holding|group|gruppe|deutschland|germany)\b\.?",
+                    re.I)
+
+
+def employer_key(name: object) -> str:
+    """"Muster AG" and "Muster GmbH & Co. KG" are one employer."""
+    words = re.sub(r"[^\w\s]", " ", _LEGAL.sub(" ", str(name or ""))).casefold().split()
+    return " ".join(words[:2])
+
+
+def employers_today(folder: Path) -> set[str]:
+    """The employers that already got an application today (a letter in an earlier run's lists)."""
+    found: set[str] = set()
+    for path in runs_of(folder):
+        try:
+            summary = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        for name in ("ready", "for_her", "sent"):
+            for item in summary.get(name) or []:
+                if item.get("letter") and employer_key(item.get("employer")):
+                    found.add(employer_key(item.get("employer")))
+    return found
 
 
 def runs_of(folder: Path, day: str | None = None) -> list[Path]:
@@ -585,7 +610,9 @@ class Run:
                 extras[application_id] = {"not_today": f"the check could not run ({str(error)[:120]}); it runs again next time"}
                 continue
             if verdict.get("skip"):
-                why = ("knock-out: " + verdict["knockout"]) if verdict.get("knockout") else verdict.get("reason") or "not a fit"
+                # English in the app and in Today.md; the German reason stays in fit_check.json (HQ 13 Dec late, 4e).
+                knockout = verdict.get("knockout_en") or verdict.get("knockout")
+                why = ("knock-out: " + knockout) if knockout else verdict.get("reason_en") or verdict.get("reason") or "not a fit"
                 if info.get("manual"):
                     # She chose this job herself: the check's reason is shown, the job is prepared anyway.
                     extras.setdefault(application_id, {})["chosen"] = f"you added it yourself; the check says: {why}"
@@ -747,8 +774,9 @@ def lists_of(ids: list[str], packages: dict[str, dict], extras: dict[str, dict])
             if info.get(key) is not None and info.get(key) != "" and info.get(key) is not False:
                 entry[key] = info[key]
         lists[name].append(entry)
-    for name in LISTS:   # best first
-        lists[name].sort(key=lambda item: -(item.get("chance") if isinstance(item.get("chance"), (int, float)) else 0))
+    for name in LISTS:   # best first; under FOR HER the e-mails she only opens and sends come first (HQ 13 Dec late)
+        lists[name].sort(key=lambda item: (not str(item.get("why") or "").startswith("e-mail ready"),
+                                           -(item.get("chance") if isinstance(item.get("chance"), (int, float)) else 0)))
     return lists
 
 
@@ -969,6 +997,13 @@ def _run(folder: Path, client: Client, jobs: int, config=None, **kwargs) -> dict
     auto_count = int(getattr(config, "daily_auto", jobs)) if config is not None else jobs
     prepare_count = int(getattr(config, "daily_prepare", jobs)) if config is not None else jobs
     daily.close_unanswered()
+    if config is not None:
+        try:
+            from .profilecheck import check as profile_check
+            for line in profile_check(config):
+                daily.note(line)
+        except Exception as error:  # noqa: BLE001 - a question for her never stops the run
+            daily.note(f"profile check: {str(error)[:120]}")
     ids = daily.prepare(prepare_count, int(getattr(config, "daily_read_limit", 0) or 0) if config is not None else 0)
     daily.note(f"{len(ids)} job(s) found")
     extras: dict[str, dict] = {}
@@ -997,6 +1032,19 @@ def _run(folder: Path, client: Client, jobs: int, config=None, **kwargs) -> dict
         # Her own jobs first (item 6), then the best chance.
         rated.append((0 if info.get("manual") else 1, -(score if isinstance(score, (int, float)) else floor), application_id))
     order = [item[-1] for item in sorted(rated)]
+    # At most one application per employer per day, the best-fitting one (HQ 13 Dec late, 4c); the others wait.
+    taken_today = employers_today(folder)
+    kept_order = []
+    for application_id in order:
+        name = employer_key((packages.get(application_id) or {}).get("employer"))
+        if name and name in taken_today:
+            extras[application_id] = {"next": "another job at this employer goes first today; this one waits for "
+                                              "tomorrow"}
+            continue
+        if name:
+            taken_today.add(name)
+        kept_order.append(application_id)
+    order = kept_order
     auto, manual = order[:auto_count], order[auto_count:auto_count + max(prepare_count - auto_count, 0)]
     # Lists stay short: a job left out is listed in the run that first judged it; the open jobs of earlier runs beyond
     # the best ones wait unlisted and compete again next run.
@@ -1004,7 +1052,7 @@ def _run(folder: Path, client: Client, jobs: int, config=None, **kwargs) -> dict
     for application_id in ids:
         if application_id in listed:
             continue
-        left_out = "not_today" in extras.get(application_id, {})
+        left_out = "not_today" in extras.get(application_id, {}) or "employer" in str(extras.get(application_id, {}).get("next") or "")
         if not (left_out and (application_id in daily.fresh or not daily.fresh)):
             extras.setdefault(application_id, {})["unlisted"] = True
     averages_ = averages(folder)

@@ -727,6 +727,7 @@ class Keyword:
     forms: list[str] = field(default_factory=list)   # comparison keys of every way it is written
     parts: list[str] = field(default_factory=list)   # keys of the compound's parts ("vertrieb", "datenanalyse")
     source: str = ""          # glossary, esco, phrase
+    noise: str = ""           # why a must-have of the ad's text is no requirement (then priority "body")
 
     @property
     def is_must(self) -> bool:
@@ -1570,6 +1571,60 @@ def html_text(text: str) -> str:
     return "\n".join(out).strip()
 
 
+# What is no requirement (HQ 13 Dec late, item 3): words of the application process, the address, the company's
+# description of itself and its benefits, a heading, or a fragment that names no skill, tool, qualification, language
+# or task. Judged on the first sentence that names the word (Keyword.where).
+_PROCESS = re.compile(r"\b(?:bewerbung\w*|bewirb|bewerben|unterlagen|eintrittstermin\w*|gehaltsvorstellung\w*|"
+                      r"k(?:ü|ue)ndigungsfrist\w*|lebenslauf|anschreiben|zeugnisse|per e-?mail|e-?mail an|"
+                      r"please (?:include|send|apply)|in your e-?mail|application|apply|datenschutz\w*|"
+                      r"einwilligung|zustimmung|ansprechpartner\w*)\b", re.I)
+_ADDRESS = re.compile(r"(?:stra(?:ß|ss)e|str\.)$|\b\d{5}\s+[A-ZÄÖÜ][a-zäöüß]+", re.I)
+# The formal "Sie"/"Ihr" in the middle of a sentence speaks to the applicant ("das erwartet Sie bei uns: ...").
+_FORMAL = re.compile(r"(?<=[a-zäöüß,:;)\-] )(?:Sie|Ihnen|Ihr|Ihre|Ihren|Ihrem|Ihrer)\b")
+_WE = re.compile(r"(?:^|[.!?:]\s*|\b(?:deshalb|daher|dabei|so|heute|seit\s+\d+\s+jahren)\s+)"
+                 r"(?:wir|uns|unser\w*|we|our|über\s+\S+)\b|\bwir\s+(?:sind|bieten|machen|arbeiten|treffen|"
+                 r"entwickeln|steigern|haben|halten|stehen|freuen)\b|\bwe\s+(?:are|offer|filter|build)\b", re.I)
+_APPLICANT = re.compile(r"\b(?:du|dich|dir|dein\w*|sie\s+(?:haben|verfügen|bringen|sind|kennen|arbeiten|gehen)|"
+                        r"ihr(?:e|en|em|er)?\s+(?:erfahrung|kenntnisse|ausbildung|studium|profil)|you|your|"
+                        r"wir\s+(?:erwarten|wünschen|setzen\s+voraus|suchen))\b", re.I)
+_WE_ANYWHERE = re.compile(r"\b(?:wir|uns|unser\w*|we|our|us)\b", re.I)
+# A sentence that asks something of the applicant even in the company's words ("Erfahrung mit unseren Produkten").
+_ASKS = re.compile(r"erfahrung|kenntniss|ausbildung|studium|abschluss|qualifikation|umgang mit|experience|degree|"
+                   r"knowledge|proficien|skills?\b|voraussetzung|erwarten|requirement", re.I)
+_FRAGMENT_START = frozenset(fold(word) for word in """denen deren dessen welche welcher welches aufzubauen zu weniger
+mehr sowie und oder auch dass wenn als wie die der das den dem des ein eine einen einem einer""".split())
+_NO_SKILL = frozenset(fold(word) for word in """recht talent title titel sekunden prioritaet zustimmung gmbh ag kg
+moeglichkeit moeglichkeiten zukunft spass freude team teams kollegen""".split())
+
+
+def not_a_requirement(keyword: "Keyword") -> str:
+    """Why this must-have is no requirement, or "" (tools, glossary skills and ESCO skills are only refused when
+    they come from the process, the address or the company's own sentences)."""
+    term = " ".join(str(keyword.term or "").split())
+    where = " ".join(str(keyword.where or "").split())
+    folded = fold(term)
+    own_word = str(keyword.concept).startswith("t:")
+    speaks_to_her = bool(_APPLICANT.search(where) or _FORMAL.search(where))
+    if _PROCESS.search(where) and not _APPLICANT.search(where):   # process lines address her too ("Ihrem Eintrittstermin")
+        return "application process"
+    if own_word and _ADDRESS.search(term):
+        return "address"
+    if (_WE.search(where) or _WE_ANYWHERE.search(where)) and not speaks_to_her and not _ASKS.search(where):
+        return "about the company or its benefits"
+    if not own_word:
+        return ""
+    words = folded.replace("-", " ").split()
+    if not words:
+        return "empty"
+    if len(term) >= 5 and term.isupper() and not re.search(r"\d", term):
+        return "a heading"
+    if words[0] in _FRAGMENT_START or term.endswith("-") or set(words) <= _NO_SKILL:
+        return "a fragment, no skill"
+    if re.search(r"\bzu\s+recht\b", fold(where)) and "recht" in words:
+        return "a fragment, no skill"
+    return ""
+
+
 def extract(ad: str, title: str = "", employer: str = "", *, tools: Iterable[str] = ()) -> Extraction:
     """The keywords of one ad (see the module text). ``tools`` adds the person's own tool names to the glossary."""
     text = html_text(unicodedata.normalize("NFC", str(ad or "")))
@@ -1669,6 +1724,13 @@ def extract(ad: str, title: str = "", employer: str = "", *, tools: Iterable[str
         if item.concept in collected:
             add(item, Clause(title_text, "title", "title", title_text))
     keywords = [collected[concept] for concept in order]
+    for keyword in keywords:
+        why = not_a_requirement(keyword)
+        if why and keyword.priority == "must":
+            # HQ 13 Dec late: a requirement is something the applicant must have or be able to do.
+            keyword.noise = why
+            keyword.weight = round(keyword.weight * PRIORITY_WEIGHT["body"] / PRIORITY_WEIGHT["must"], 4)
+            keyword.priority = "body"
     for keyword in keywords:
         emphasis = 1.0 + 0.25 * min(keyword.mentions - 1, 4)
         keyword.weight = round(keyword.weight * emphasis, 4)

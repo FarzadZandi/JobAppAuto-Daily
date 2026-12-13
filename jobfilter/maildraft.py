@@ -46,21 +46,20 @@ def address_in_ad(text: object) -> str:
 
 
 def route(manifest: Mapping[str, object], ad_text: object = "") -> tuple[str, str]:
-    """One route per job (Letters, 2026-12-11, Farzad's proposal), never both, and nothing is ever sent:
-    - an address the extension read on the employer's page or behind the CAPTCHA (apply_email; kept only when the page
-      shows no form to go on to): the e-mail draft;
-    - the employer's form found behind the ad (external_url): the form;
-    - a job page of the Arbeitsagentur (its contact shows only behind a CAPTCHA) whose ad text gives an application
-      address: the e-mail draft, without the CAPTCHA;
-    - otherwise the page itself: the form (the extension reads it and reports an address when there is no form)."""
-    stored = clean_address(manifest.get("apply_email"))
-    if stored:
-        return "email", stored
-    if str(manifest.get("external_url") or "").strip():
-        return "form", ""
-    host = urlsplit(str(manifest.get("url") or "")).netloc.lower()
-    address = address_in_ad(ad_text) if host.endswith("arbeitsagentur.de") else ""
-    return ("email", address) if address else ("form", "")
+    """One route per job, never both, and nothing is ever sent (HQ, 13 Dec late: the order of use is the employer's
+    or partner's form, then the e-mail draft, then the Arbeitsagentur page; jobfilter/applyroute.py)."""
+    from .applyroute import classify
+    kind, target, _ = classify(manifest, ad_text)
+    return ("email", target) if kind == "email" else ("form", "")
+
+
+LETTER_IN_BODY = re.compile(r"anschreiben\s+(?:bitte\s+)?(?:direkt\s+)?(?:im|in\s+den|als)\s+(?:e-?mail-?)?(?:text|nachricht)|"
+                            r"im\s+text\s+(?:der|ihrer)\s+e-?mail|kein(?:e)?\s+anh(?:ä|ae)ng", re.I)
+
+
+def letter_in_body(ad_text: object) -> bool:
+    """The ad asks for the letter as the e-mail's text, not as an attachment."""
+    return bool(LETTER_IN_BODY.search(" ".join(str(ad_text or "").split())))
 
 
 def _reference(manifest: Mapping[str, object]) -> str:
@@ -93,6 +92,7 @@ def build_draft(
     folder: str | Path, manifest: Mapping[str, object], profile: Mapping[str, str], to: str, *,
     attachments_dir: str | Path, order: Sequence[str] = (), attachment_names: Sequence[str] | None = None,
     attachment_files: Sequence[Path] | None = None, fallback_files: Sequence[Path] = (), file_stem: str = "",
+    letter_body: str = "",
 ) -> tuple[Path, list[str]]:
     """Write the .eml draft next to the package. Returns its path and the certificates left out for size.
 
@@ -132,6 +132,8 @@ def build_draft(
         certificates.append(source)
         total += source.stat().st_size
     subject, body = draft_text(manifest, profile, bool(certificates))
+    if letter_body:
+        body = letter_body.rstrip() + "\n"   # the ad asks for the letter as the e-mail's text
     message = EmailMessage(policy=SMTP)
     message["To"] = address
     message["Subject"] = subject

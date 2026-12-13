@@ -44,7 +44,7 @@ German business letter, DIN 5008 in spirit:
   "Sachbearbeiterin", "Kauffrau"), the masculine form for "Herr". A title that is a department or has no person form
   takes "im"/"in der": "Bewerbung als Mitarbeiterin im Vertriebsinnendienst", "Bewerbung im Customer Service";
   never "als Vertriebsinnendienst" or "als Customer Service".
-- Greeting: when the ad names a contact person anywhere (also only in the address at its end, "Stefanie Rößler"),
+- Greeting: when the ad names a contact person anywhere (also only in the address at its end, "Erika Beispiel"),
   greet that person, and put the same person under `contact`: "Sehr geehrte Frau <Nachname>," / "Sehr geehrter
   Herr <Nachname>,". Take Frau or Herr from the ad ("Frau", "Herrn", "Ihre Ansprechpartnerin"); with only a name,
   use it only when the first name is clearly female or male, otherwise "Guten Tag <Vorname> <Nachname>,". Only when
@@ -75,9 +75,14 @@ German business letter, DIN 5008 in spirit:
   or learn ("Die Arbeit mit SAP möchte ich mir schnell aneignen."), never as experience. Her German level exactly as
   in her profile (never "verhandlungssicher" above it).
 
+### Her strongest result
+When one of her measured results (a number in her files, such as a market share or visits) fits the ad's tasks, the
+letter names exactly one of them, in one sentence, worded as in her files. Never a number that is not in her files,
+and no result that does not fit the job.
+
 ### Knock-outs: stop instead of writing
 If the ad clearly requires something she does not have, write no files and answer only
-"stopped: knock-out: <the requirement and what her files say>". Clearly means: a language level above hers
+"stopped: knock-out: <the requirement and what her files say>", that line in English (it is shown in her app). Clearly means: a language level above hers
 (German C1 required, she has B2), travel she excluded (international travel, congress or field trips, when her
 profile says no travel), a required degree or licence she lacks, or a required field she has never worked in.
 "Wünschenswert", "von Vorteil" or "idealerweise" are never knock-outs.

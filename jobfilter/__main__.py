@@ -140,6 +140,9 @@ def build_parser() -> argparse.ArgumentParser:
         "--require-complete", action="store_true",
         help="also fail when a family still contains a FEHLT marker",
     )
+    routes = commands.add_parser("apply-routes", help="find the employer's form or an application address for jobs "
+                                                     "that have only an Arbeitsagentur page (no model)")
+    routes.add_argument("--offline", action="store_true", help="read only the ads kept in the packages")
     links = commands.add_parser("add-links", help="process manually pasted employer and job-board links")
     links.add_argument("--links-file", type=Path)
     links.add_argument("--done-file", type=Path)
@@ -749,6 +752,21 @@ def main(argv: list[str] | None = None) -> int:
         print(format_bank_report(report, bank_path))
         if report.errors or report.confirm or (args.require_complete and report.missing):
             return 1
+        return 0
+    if args.command == "apply-routes":
+        from .applyroute import discover, summary
+        fetch = None
+        if not args.offline:
+            from .fetch import Fetcher
+            fetcher = Fetcher(config)
+            fetch = lambda url: fetcher.get(url).text  # noqa: E731
+        folders = sorted(path.parent for path in Path(config.application_output_dir).glob("*/application.json"))
+        rows = discover(folders, fetch)
+        counts = summary(rows)
+        target = Path(config.output_dir) / "apply_routes.json"
+        target.write_text(json.dumps({"counts": counts, "jobs": rows}, ensure_ascii=False, indent=1), encoding="utf-8")
+        print(f"Apply routes: {counts['captcha_before']} with only an Arbeitsagentur page; now an employer form "
+              f"{counts['now_form']}, an e-mail draft {counts['now_email']}, still Arbeitsagentur {counts['stay']}")
         return 0
     if args.command == "add-links":
         from .manual_links import process_links, retry_failed_links

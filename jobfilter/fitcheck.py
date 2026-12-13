@@ -28,8 +28,10 @@ SCHEMA = {
         "reason": {"type": "string"},
         "requirements": {"type": "array", "items": {"type": "string"}, "maxItems": 5},
         "knockout": {"type": "string"},
+        "reason_en": {"type": "string"},
+        "knockout_en": {"type": "string"},
     },
-    "required": ["fit", "reason", "requirements", "knockout"],
+    "required": ["fit", "reason", "requirements", "knockout", "reason_en", "knockout_en"],
 }
 SYSTEM = ("Du prüfst für eine Bewerberin, ob sich eine Bewerbung lohnt. Antworte nur mit dem verlangten JSON, kurz und "
           "sachlich, auf Deutsch.")
@@ -167,7 +169,8 @@ def prompt(ad: str, title: str, employer: str, summary: str) -> str:
             "\"muttersprachliche\" oder C1-Deutschkenntnisse bei Deutsch B2; \"Reisebereitschaft\", \"Willingness to "
             "travel\" oder regelmäßige Reisen, wenn sie Reisen ausschließt; \"mehrjährige Berufserfahrung im Bereich X\", "
             "wenn keine ihrer Stationen in X war. \"Wünschenswert\" oder \"von Vorteil\" ist nie ein Knock-out. "
-            "requirements: die 5 wichtigsten Anforderungen der Anzeige in Stichworten. reason: ein Satz.")
+            "requirements: die 5 wichtigsten Anforderungen der Anzeige in Stichworten. reason: ein Satz. reason_en und "
+            "knockout_en: dasselbe auf Englisch (für ihre App).")
 
 
 def remember_knockout(folder: Path, config, reason: str) -> dict[str, Any]:

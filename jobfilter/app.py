@@ -236,17 +236,15 @@ APP_VERSION = hashlib.sha256(
 OPEN_STATUSES = ("not_submitted", "approved", "opened")
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 # Job boards: their pages are never the employer's form; career words mark an apply link in an ad's text.
-JOB_BOARD = re.compile(r"(^|\.)(arbeitsagentur|empfehlungsbund|stepstone|indeed|xing|linkedin|monster|kimeta|jobware|"
-                       r"stellenanzeigen|meinestadt|jobrapido|glassdoor|kununu)\.", re.I)
-CAREER = re.compile(r"karriere|career|jobs?\b|jobs\.|bewerb|apply|stellen|recruit|personio|softgarden|join\.com|"
-                    r"successfactors|workday|smartrecruiters|greenhouse|lever\.co|onlyfy|d\.vinci|dvinci", re.I)
+from .applyroute import CAREER, JOB_BOARD  # noqa: E402 - one list for the route and the form link
 
 
 def prepare_chain(max_ads: int = 0, limit: int = 10, *, export: bool = True) -> list[list[str]]:
     """The steps of Prepare (and of "auto" and "search"): links pasted by hand, the search of every job source (the
     Arbeitsagentur searches of urls.txt, company boards, an Indeed import), the packages, then the PDFs and the
     extension's data. The persona run runs this same list (Setup for anyone, 2026-12-11)."""
-    commands = [["add-links"], ["run", "--max-ads", str(max_ads)], ["prepare-applications", "--limit", str(limit)]]
+    commands = [["add-links"], ["run", "--max-ads", str(max_ads)], ["prepare-applications", "--limit", str(limit)],
+                ["apply-routes"]]   # the employer's form or an e-mail address before the Arbeitsagentur page
     return commands + ([["export-autofill"]] if export else [])
 
 
@@ -2355,6 +2353,23 @@ class App:
             return None
         self.last_draft_reason = ""
         uploads = indexed_uploads(config, str(manifest.get("applicant_status") or ""))
+        # The letter as the e-mail's text when the ad asks for that (HQ 13 Dec late, 1c); else it is attached.
+        from .maildraft import letter_in_body
+        folder = Path(str(row["package_dir"]))
+        letter_body = ""
+        try:
+            ad_text = (folder / "stellenanzeige.txt").read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            ad_text = ""
+        if letter_in_body(ad_text):
+            from .agentwriter import current_letter
+            letter = current_letter(folder)
+            profile = load_profile(config.applicant_profile_path)
+            name = " ".join(str(profile.get(key) or "") for key in ("first_name", "last_name")).strip()
+            parts = [str(letter.get("greeting") or "Sehr geehrte Damen und Herren,"),
+                     *[str(item) for item in letter.get("paragraphs") or []], str(letter.get("closing") or ""),
+                     str(letter.get("signoff") or "Mit freundlichen Grüßen") + "\n" + name]
+            letter_body = "\n\n".join(part for part in parts if part.strip()) if letter.get("paragraphs") else ""
         draft, left_out = build_draft(
             Path(str(row["package_dir"])), manifest, load_profile(config.applicant_profile_path), address,
             attachments_dir=config.job_documents_dir / "Attachements", order=config.application_attachment_allowlist,
@@ -2364,6 +2379,7 @@ class App:
                                                            *self._restricted_for_mail(row, uploads)],
             fallback_files=() if uploads is None else list(uploads.categories.values()),
             file_stem=str(getattr(config, "applicant_file_stem", "") or ""),
+            letter_body=letter_body,
         )
         if not show:   # the daily run builds the draft only; the person opens it from the list
             return draft

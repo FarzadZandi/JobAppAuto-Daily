@@ -553,7 +553,8 @@ def log_session(config, folder: Path, record: Mapping[str, Any], *, attempt: int
 
 
 def run_session(folder: Path, config, runner: Callable[..., Any] = subprocess.run, executable: str = "",
-                run: Path | None = None, attempt: int = 1) -> dict[str, Any]:
+                run: Path | None = None, attempt: int = 1, extra: str = "",
+                record_name: str = "run.json") -> dict[str, Any]:
     """One Claude Code session in the shared working folder; its four files are then copied into the job's run
     folder ``run``. Returns {seconds, usage, ...}."""
     from .claude_writer import NO_WINDOW, TERMINAL, _plan_env
@@ -592,7 +593,7 @@ def run_session(folder: Path, config, runner: Callable[..., Any] = subprocess.ru
             write_text(work / "fixed.md", fixed_text)
         job_text = _read(out / "job.md")
         write_text(work / "job.md", job_text)
-        prompt_text = CACHED_PROMPT + job_text if cached else WORK_PROMPT
+        prompt_text = (CACHED_PROMPT + job_text if cached else WORK_PROMPT) + extra
         record.update({"cached_prompt": cached, "prompt_head": prompt_text[:300],
                        "fixed_sha": hashlib.sha256(fixed_text.encode("utf-8")).hexdigest()[:12]})
         started = time.perf_counter()
@@ -614,7 +615,7 @@ def run_session(folder: Path, config, runner: Callable[..., Any] = subprocess.ru
         if unknown:                      # refused before any request: no tokens; once more without it
             for flag in unknown:
                 _refuse(work, flag)
-            return run_session(folder, config, runner, executable, out, attempt)
+            return run_session(folder, config, runner, executable, out, attempt, extra, record_name)
     raw = str(getattr(done, "stdout", "") or "").strip()
     try:
         answer = json.loads(raw)
@@ -625,7 +626,7 @@ def run_session(folder: Path, config, runner: Callable[..., Any] = subprocess.ru
     result = str(answer.get("result") or "")
     record.update({"seconds": seconds, "usage": answer.get("usage") or {}, "cost_usd": answer.get("total_cost_usd"),
                    "turns": answer.get("num_turns"), "result": result[:300]})
-    write_json(out / "run.json", record)
+    write_json(out / record_name, record)
     lowered = result.casefold()
     failed = bool(answer.get("is_error") or getattr(done, "returncode", 0))
     log_session(config, folder, record, attempt=attempt, ok=not failed and not lowered.startswith("stopped"),
@@ -772,7 +773,7 @@ def greeting_for(contact: str) -> tuple[str, bool]:
         return "", False
     names = [word for word in text.split() if word not in {"Frau", "Herr", "Herrn"} and not word.endswith(".")]
     if not names or any(not re.fullmatch(r"[A-ZÄÖÜ][a-zäöüß']+(?:-[A-ZÄÖÜ][a-zäöüß']+)*", word) or word.casefold() in NOT_A_NAME for word in names):
-        return "", False   # a company ("WM SE"), a department ("Personalabteilung"), or a line that is no person
+        return "", False   # a company ("AB SE"), a department ("Personalabteilung"), or a line that is no person
     titles = re.sub(r"\s+", " ", match.group(2) or "").strip()
     surname = match.group(4)
     if match.group(1):
@@ -883,6 +884,40 @@ def open_fields(letter: Mapping[str, Any]) -> list[str]:
 # ------------------------------------------------------------------------------------------------------ the letter
 
 
+# Not a place for the address block (HQ 13 Dec late, 4a): "verschiedene Orte", a region, a state or "bundesweit".
+NOT_A_PLACE = re.compile(
+    r"verschiedene|mehrere|bundesweit|deutschlandweit|europaweit|weltweit|remote|home\s*-?office|mobil|hybrid|"
+    r"region|landkreis|kreis\b|raum\b|umgebung|nähe|naehe|^\s*(?:deutschland|germany|baden-w(?:ü|ue)rttemberg|"
+    r"bayern|brandenburg|hessen|mecklenburg-vorpommern|niedersachsen|nordrhein-westfalen|rheinland-pfalz|saarland|"
+    r"sachsen(?:-anhalt)?|schleswig-holstein|th(?:ü|ue)ringen)\s*$", re.I)
+
+
+def real_place(value: object) -> str:
+    """The town of a recipient line, or "" when it is no real town ("verschiedene Orte", "Baden-Württemberg")."""
+    text = " ".join(str(value or "").split()).strip(" ,;")
+    if not text or NOT_A_PLACE.search(text):
+        return ""
+    # "74523 Schwäbisch Hall, Baden-Württemberg, Deutschland": the postcode and town only.
+    first = text.split(",")[0].strip()
+    return "" if NOT_A_PLACE.search(first) else first
+
+
+def recipient_address(folder: Path, recipient: Mapping[str, Any], manifest: Mapping[str, Any]) -> tuple[str, str]:
+    """(street, place) of the address block: the employer's street address from the ad when it is there, else the
+    street the letter names; the place only when it is a real town, else nothing (HQ 13 Dec late, 4a)."""
+    from . import letterhead
+    try:
+        ad = (Path(folder) / "stellenanzeige.txt").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        ad = ""
+    postal = letterhead.address(ad)
+    if postal:
+        return postal[0], postal[1]
+    street = str(recipient.get("street") or "").strip()
+    place = real_place(recipient.get("city")) or real_place(manifest.get("location"))
+    return (street if place else ""), place
+
+
 def build_letter(folder: Path, config, letter: Mapping[str, Any], manifest: Mapping[str, Any],
                  generation_date: date | None = None) -> str:
     """The DOCX from the person's letter template (her letterhead, the recipient table, the date); returns its name."""
@@ -933,10 +968,10 @@ def build_letter(folder: Path, config, letter: Mapping[str, Any], manifest: Mapp
                     ap._set_paragraph_text(item, signoff)
                     break
         recipient = letter.get("recipient") or {}
-        extra = [str(recipient.get(key) or "").strip() for key in ("contact", "street")]
+        street, town = recipient_address(folder, recipient, manifest)
+        extra = [str(recipient.get("contact") or "").strip(), street]
         ap._set_recipient_and_date(body, str(recipient.get("company") or manifest.get("employer") or ""),
-                                   str(recipient.get("city") or manifest.get("location") or ""), when,
-                                   [line for line in extra if line])
+                                   town, when, [line for line in extra if line])
         city = str(profile.get("city") or "").strip()
         if city:
             for item in body.xpath("./w:tbl[1]/w:tr[1]/w:tc//w:p", namespaces=ap.NS):
@@ -1383,6 +1418,17 @@ def write(folder: Path, config, manifest: Mapping[str, Any], *, note: str = "",
     review = make_review(run, outputs, fixes, record, cv)
     # Only now is this run the current one: until here the last good letter and its review stay in force.
     write_json(run / DONE, {"time": time.strftime("%Y-%m-%dT%H:%M:%S"), "cover_letter": name, "cv": cv.get("cv_file")})
+    # The stand-in sessions of the tests write the same files every time: the pass runs there only when a test asks.
+    tests = bool(os.environ.get("PYTEST_CURRENT_TEST")) and not os.environ.get("JF_REPAIR_PASS")
+    if getattr(config, "writer_repair", True) and not tests:
+        try:
+            fixed_pass = repair_pass(folder, config, manifest, run, record, runner, executable)
+        except Exception as error:  # noqa: BLE001 - the pass never costs the letter already written
+            fixed_pass = {"error": f"{type(error).__name__}: {error}"[:300]}
+        if fixed_pass.get("tokens"):
+            review = load_review(folder) or review
+            cv = {**cv, "cv_file": (json.loads(_read(run / "cv_applied.json") or "{}").get("cv_file") or cv.get("cv_file"))}
+        record = {**record, "repair": {key: fixed_pass.get(key) for key in ("needed", "checks", "tokens", "error")}}
     cleanup_runs(folder)
     try:
         review["open_points_added"] = add_open_points(Path(config.job_documents_dir).resolve().parent, manifest,
@@ -1390,6 +1436,95 @@ def write(folder: Path, config, manifest: Mapping[str, Any], *, note: str = "",
     except OSError:
         review["open_points_added"] = 0
     return {"cover_letter": name, "cv_file": cv.get("cv_file"), "review": review, "run": record, "out": str(run)}
+
+
+# The checks of the quality record that a short second pass can fix (HQ 13 Dec late, item 2).
+REPAIRABLE = ("letter_length", "letter_employer", "keywords_letter", "keywords_cv", "letter_greeting", "letter_facts",
+              "missing_not_claimed", "letter_tie", "letter_intro", "letter_form")
+REPAIR_PROMPT = (
+    "\n\n# Korrektur deiner ersten Fassung\n\nDeine erste Fassung (letter.json und cv_changes.json) steht unten. "
+    "Diese Prüfungen sind nicht erfüllt:\n{items}\n\nÄndere nur, was diese Prüfungen nennen, nach denselben Regeln wie "
+    "vorher: keine neuen Fakten; was sie nicht hat, nur als das, was sie lernen oder übernehmen möchte; Empfänger und "
+    "Betreff bleiben, wie sie sind, außer eine Prüfung nennt sie. Schreibe nur die "
+    "Dateien neu, die sich ändern (vollständig, im selben Format), und antworte mit einer Zeile.\n\n"
+    "## letter.json\n\n{letter}\n\n## cv_changes.json\n\n{cv}\n")
+RULES = {"letter_length": "Der Brief hat 170 bis 230 Wörter.",
+         "letter_employer": "Ein Satz sagt, warum dieser Arbeitgeber, mit den Worten der Anzeige über das Unternehmen.",
+         "keywords_letter": "Die genannten Anforderungen, die sie erfüllt, stehen im Brief, in den Worten der Anzeige.",
+         "keywords_cv": "Die genannten Anforderungen, die sie erfüllt, stehen im Lebenslauf, in den Worten der Anzeige "
+                        "(Profil, Fachkompetenzen oder Stationen, mit Quellen in from).",
+         "letter_greeting": "Die Anrede nennt die Kontaktperson; nach dem Komma geht es klein weiter.",
+         "letter_facts": "Arbeitgeber, Kontaktperson, Eintrittstermin und Gehaltsvorstellung (aus ihrem Profil) stimmen.",
+         "missing_not_claimed": "Was sie nicht hat, steht nicht als Erfahrung da, sondern als das, was sie lernen möchte.",
+         "letter_tie": "Ein Satz verbindet ihre Erfahrung mit dieser Stelle in den Worten der Anzeige.",
+         "letter_intro": "Der erste Absatz stellt sie vor und nennt die Stelle.",
+         "letter_form": "Höchstens drei Sätze je Absatz, kein Satz doppelt."}
+
+
+def _tokens_of(record: Mapping[str, Any]) -> int:
+    usage = record.get("usage") or {}
+    return sum(int(usage.get(key) or 0) for key in ("input_tokens", "output_tokens", "cache_creation_input_tokens"))
+
+
+def repair_pass(folder: Path, config, manifest: Mapping[str, Any], run: Path, record: Mapping[str, Any],
+           runner: Callable[..., Any] = subprocess.run, executable: str = "") -> dict[str, Any]:
+    """One short second pass when the quality record fails a check that a rewrite can fix (HQ 13 Dec late, item 2):
+    it gets only the failed checks with their details and changes only what they name. One pass, never a loop. The
+    pass reuses the first session's cached instructions and job (the same prompt start), so only the changes cost;
+    the session history itself is not kept on disk (--no-session-persistence), so it is not resumed by id.
+    Writes <run>/repair.json (before, after, tokens) and returns it; the first version stays when the pass fails."""
+    from . import quality
+    before = quality.build(folder, config)
+    failed = {name: check for name, check in (before.get("checks") or {}).items()
+              if name in REPAIRABLE and check.get("ok") is False}
+    result: dict[str, Any] = {"needed": bool(failed), "checks": sorted(failed),
+                              "before": {"score": before.get("score"), "line": before.get("line"),
+                                         "failed": {name: check.get("detail") for name, check in failed.items()}}}
+    if not failed:
+        write_json(run / "repair.json", result)
+        return result
+    items = "\n".join(f"- {RULES.get(name, name)} Befund: {'; '.join(map(str, check.get('detail') or []))}"
+                      for name, check in failed.items())
+    first = {name: _read(run / name) for name in ("letter.json", "cv_changes.json")}
+    keep = run / "first"
+    keep.mkdir(exist_ok=True)
+    for name, text in first.items():
+        write_text(keep / name, text)
+    extra = REPAIR_PROMPT.format(items=items, letter=first["letter.json"], cv=first["cv_changes.json"] or "{}")
+    try:
+        second = run_session(folder, config, runner, executable, run, attempt=3, extra=extra,
+                             record_name="repair_run.json")
+        outputs = read_outputs(run)
+        letter = outputs["letter"]
+        fixes = normalise(letter) + repair(letter, manifest)
+        if hard_stops(letter, manifest):
+            # The pass may not move the address block away from the first version's (a short company name such as "AB SE").
+            try:
+                letter["recipient"] = json.loads(first["letter.json"]).get("recipient") or letter.get("recipient")
+            except ValueError:
+                pass
+        if hard_stops(letter, manifest):
+            raise WriterProblem("failed", "the corrected letter broke a form rule: " + "; ".join(hard_stops(letter, manifest)))
+    except (WriterProblem, KeyError, ValueError) as problem:
+        for name, text in first.items():   # the first version stays
+            if text:
+                write_text(run / name, text)
+        result.update({"error": str(problem)[:300]})
+        write_json(run / "repair.json", result)
+        return result
+    save_letter_json(run, letter)
+    build_letter(folder, config, letter, manifest)
+    cv = apply_cv(folder, config, outputs.get("cv_changes") or {}, manifest, run)
+    make_review(run, outputs, fixes, record, cv)
+    after = quality.build(folder, config)
+    result.update({"tokens": _tokens_of(second), "cache_reads": int((second.get("usage") or {}).get("cache_read_input_tokens") or 0),
+                   "seconds": second.get("seconds"), "changed": [name for name, text in first.items() if _read(run / name) != text],
+                   "after": {"score": after.get("score"), "line": after.get("line"),
+                             "failed": {name: check.get("detail") for name, check in (after.get("checks") or {}).items()
+                                        if name in failed and check.get("ok") is False}}})
+    write_json(run / "repair.json", result)
+    quality.build(folder, config)   # quality.json now carries the pass too
+    return result
 
 
 def save_pasted_ad(folder: Path, text: str) -> None:
