@@ -500,10 +500,14 @@ class Run:
         # (Farzad's plan of 2026-12-13: ten per run, the best not yet handled); none is prepared twice.
         earlier = [key for key, item in after.items() if key in before and item.get("status") == "needs_hook"
                    and not item.get("letter") and not item.get("answer")]
-        fresh = fresh[:max(jobs, 0)]
-        self.fresh = set(fresh)
+        # A job she added by hand (Manual job links) is hers: it goes to the front of the run, whatever its title
+        # (HQ 2026-12-13, item 6). It is not new work on top: it takes a place of the run like any other job.
+        hand = [key for key, item in after.items() if item.get("manual") and item.get("status") == "needs_hook"
+                and not item.get("letter") and not item.get("answer")]
+        fresh = [key for key in fresh if key not in hand][:max(jobs - len(hand), 0)]
+        self.fresh = set(fresh) | set(key for key in hand if key not in before)
         taken = []
-        for key in waiting + carry + anyway + fresh + again + earlier:
+        for key in hand + waiting + carry + anyway + fresh + again + earlier:
             if key not in taken:
                 taken.append(key)
         return taken
@@ -582,6 +586,11 @@ class Run:
                 continue
             if verdict.get("skip"):
                 why = ("knock-out: " + verdict["knockout"]) if verdict.get("knockout") else verdict.get("reason") or "not a fit"
+                if info.get("manual"):
+                    # She chose this job herself: the check's reason is shown, the job is prepared anyway.
+                    extras.setdefault(application_id, {})["chosen"] = f"you added it yourself; the check says: {why}"
+                    passed.append(application_id)
+                    continue
                 extras[application_id] = {"not_today": why}
                 continue
             if verdict.get("requirements"):
@@ -732,6 +741,8 @@ def lists_of(ids: list[str], packages: dict[str, dict], extras: dict[str, dict])
                  "letter": info.get("letter") or "", "url": info.get("url") or "", "why": why}
         if (info.get("quality") or {}).get("line"):
             entry["quality"] = info["quality"]["line"]
+        if info.get("chosen"):
+            entry["chosen"] = str(info["chosen"])
         for key in ("draft", "browser_help", "confirmation", "chance"):
             if info.get(key) is not None and info.get(key) != "" and info.get(key) is not False:
                 entry[key] = info[key]
@@ -975,11 +986,17 @@ def _run(folder: Path, client: Client, jobs: int, config=None, **kwargs) -> dict
     rated = []
     for application_id in good:
         score = (packages.get(application_id) or {}).get("chance")
-        if isinstance(score, (int, float)) and score < floor and not (packages.get(application_id) or {}).get("fit_override"):
+        info = packages.get(application_id) or {}
+        if isinstance(score, (int, float)) and score < floor and info.get("manual"):
+            extras.setdefault(application_id, {})["chosen"] = (
+                str(extras.get(application_id, {}).get("chosen") or "you added it yourself")
+                + f"; weak match (chance {int(score)} of 100)")
+        elif isinstance(score, (int, float)) and score < floor and not info.get("fit_override"):
             extras[application_id] = {"not_today": f"weak match (chance {int(score)} of 100)"}
             continue
-        rated.append((-(score if isinstance(score, (int, float)) else floor), application_id))
-    order = [application_id for _, application_id in sorted(rated)]
+        # Her own jobs first (item 6), then the best chance.
+        rated.append((0 if info.get("manual") else 1, -(score if isinstance(score, (int, float)) else floor), application_id))
+    order = [item[-1] for item in sorted(rated)]
     auto, manual = order[:auto_count], order[auto_count:auto_count + max(prepare_count - auto_count, 0)]
     # Lists stay short: a job left out is listed in the run that first judged it; the open jobs of earlier runs beyond
     # the best ones wait unlisted and compete again next run.
@@ -1186,7 +1203,7 @@ def answer(folder: Path, client: Client, words: list[str], config=None, **kwargs
 def brief(summary: dict[str, Any]) -> dict[str, Any]:
     """What the skill needs for the phone question: short lines only (least tokens)."""
     def line(item):
-        return {key: item[key] for key in ("id", "employer", "title", "why", "letter", "confirmation") if item.get(key)}
+        return {key: item[key] for key in ("id", "employer", "title", "why", "chosen", "letter", "confirmation") if item.get(key)}
     return {"signed_out": SIGNED_OUT if summary.get("signed_out") else "",
             "today": str(Path(summary["file"]).parents[2] / "Today.md") if summary.get("file") else "",
             "ask": [line(item) for item in summary.get("ready") or []],

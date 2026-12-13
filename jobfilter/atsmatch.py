@@ -170,6 +170,7 @@ def facts_of(
     for number, skill in enumerate(tier2):
         if _text(skill):
             facts.append(Fact(f"basic:{number}", _text(skill), "basic", "basic"))
+    facts += derived_facts(cv_data, ledger)
     if selection:
         for line in selection.get("competencies") or []:
             for item in re.split(r",(?![^()]*\))", _text(line.get("details"))):
@@ -179,6 +180,32 @@ def facts_of(
             if _text(line):
                 facts.append(Fact(f"family-basic:{fold(line)[:40]}", _text(line), "family", "basic"))
     return facts
+
+
+OFFICE_PARTS = ("excel", "word", "powerpoint", "outlook", "ms office", "microsoft office")
+SERVICE_TITLE = re.compile(r"kundenbetreu|kundenservice|kundendienst|customer service|innendienst", re.I)
+
+
+def derived_facts(cv_data: Mapping[str, Any] | None, ledger: Mapping[str, Any] | None) -> list[Fact]:
+    """What her own lines mean under another usual name, for the match only (never written in a CV or letter; HQ
+    2026-12-13): Excel, Word or PowerPoint among her skills or tools is MS Office; a station whose title is customer
+    care or customer service ("Vertrieb & Kundenbetreuung", "Kundenservice") is experience in Vertriebsinnendienst,
+    Kundenbetreuung and Customer Service."""
+    cv_data = cv_data or {}
+    tools = [fold(_text(skill)) for skill in cv_data.get("skills") or []]
+    for entry in (ledger or {}).get("entries") or []:
+        if entry.get("confirmed") and entry.get("tier") == "T1":
+            tools += [fold(_text(tool)) for tool in entry.get("tools") or []]
+    out: list[Fact] = []
+    if any(tool in OFFICE_PARTS for tool in tools):
+        out.append(Fact("derived:ms-office", "MS Office, Microsoft Office, MS-Office-Programme, MS-Office-Anwendungen, "
+                        "Office-Programme, MS-Office-Kenntnisse", "skills", "applied"))
+    for station in cv_data.get("work") or []:
+        if SERVICE_TITLE.search(_text(station.get("title"))):
+            sid = _text(station.get("id"))
+            out.append(Fact(f"derived:{sid}:service", "Vertriebsinnendienst, Kundenbetreuung, Kundenservice, "
+                            "Customer Service, Kundenberatung", "cv", "applied", sid))
+    return out
 
 
 @dataclass
@@ -341,8 +368,9 @@ def method(keyword: Keyword, item: _Index) -> str:
     written = fold(keyword.term).strip()
     if len(keyword.term) <= 3 and not keyword.concept.startswith("t:"):
         # "R", "Go", "C#", "BI": only where the fact names this very concept as written (the glossary's own rule),
-        # never inside another name ("BI" in "Power BI").
-        return "exact" if keyword.concept in item.concepts else ""
+        # never inside another name ("BI" in "Power BI"). A fact that is exactly this name (her skill "CRM", a tool of
+        # a fact) names it too (HQ 2026-12-13: "CRM" in her skills did not count as CRM).
+        return "exact" if keyword.concept in item.concepts or item.lowered.strip() == written else ""
     if written and any(_whole(keyword, item, first, end) for first, end in _written_spans(keyword, item)):
         return "exact"
     if keyword.kind == "tool" and written and re.search(rf"(?<![\w]){re.escape(written)}(?![\w])", item.lowered):

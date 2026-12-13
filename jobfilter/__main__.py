@@ -436,12 +436,14 @@ def _by_chance(jobs: list, chances: dict[str, dict]) -> list:
 
     def key(item: tuple[int, object]) -> tuple:
         index, job = item
+        # A job she added by hand comes first, whatever its chance (HQ 2026-12-13, item 6): the limit never cuts it.
+        hand = 0 if str(getattr(job, "board", "") or "").casefold() == "manual" else 1
         found = chances.get(_application_id(job))
         if found is None:
-            return (1, 0, 0, 0.0, date.max, 0, index)
+            return (hand, 1, 0, 0, 0.0, date.max, 0, index)
         from .queueorder import BANDS
         band = BANDS.index(found.get("band")) if found.get("band") in BANDS else len(BANDS)
-        return (0, band, 0 if found.get("confident", True) else 1, -float(found["score"]),
+        return (hand, 0, band, 0 if found.get("confident", True) else 1, -float(found["score"]),
                 _date_value(job.deadline) or date.max, -(_date_value(job.posted) or date.min).toordinal(), index)
 
     return [job for _, job in sorted(enumerate(jobs), key=key)]

@@ -51,7 +51,7 @@ from typing import Any, Iterable, Mapping, Sequence
 
 from .keywords import LANGUAGE_NAMES, Extraction, fold, heading, raw_lines
 
-VERSION = "2026-12-10"
+VERSION = "2026-12-13"   # MS Office, CRM and customer-care equivalents (HQ 2026-12-13)
 PARTS = ("must", "experience", "language", "degree", "closeness")
 # The start values of the task (Farzad and HQ, 2026-12-09). HQ's review (2026-12-10) set the weights back to them and
 # decided the language caps; the remaining values below were tuned on the tuning set of tools/bench/chance.py only.
@@ -490,7 +490,15 @@ FIELD_GROUPS: tuple[tuple[str, ...], ...] = (
     ("holz", "tischler", "schreiner", "zimmerer", "moebel"),
     ("logistik", "lager", "spedition", "disposition", "versand"),
     ("personalwesen", "recruiting", "human resources", "personalabteilung"),
+    # HQ 2026-12-13: a station "Vertrieb & Kundenbetreuung" or "Kundenservice" is experience in Vertriebsinnendienst,
+    # Kundenbetreuung and Customer Service, and the other way round.
+    ("innendienst", "kundenbetreu", "kundenservice", "kundendienst", "customer service", "kundenberat", "customer support"),
 )
+# "Berufserfahrung im kaufmännischen Bereich": commercial work of any kind counts. One way only: an ad that asks for
+# years in Vertrieb does not take a station in Buchhaltung.
+COMMERCIAL = ("kaufmaenn", "commercial")
+COMMERCIAL_FIELDS = ("vertrieb", "verkauf", "einkauf", "buchhaltung", "kundenbetreu", "kundenservice", "innendienst",
+                     "auftragsabwickl", "sachbearbeit", "disposition", "rechnungswesen", "controlling", "office manag")
 _FIELD_STOP = frozenset("""bereich bereichen umfeld vergleichbar vergleichbaren vergleichbarer position positionen funktion
 aehnlich aehnlichen rolle idealerweise mindestens jahre jahren erfahrung erfahrungen sowie oder einem einer eines
 unternehmen firma team aufgaben umgang davon mehrere mehreren entsprechend entsprechender branche arbeit taetigkeit
@@ -550,6 +558,8 @@ def _field_words(words: Iterable[str]) -> set[str]:
         if word in _FIELD_WIDE:
             continue
         found.add(word)
+        if any(member in word for member in COMMERCIAL):
+            found |= set(COMMERCIAL_FIELDS)
         for group in FIELD_GROUPS:
             if any(member in word or (len(word) >= 5 and word in member) for member in group):
                 found |= set(group)
@@ -1124,7 +1134,10 @@ def package_ad(folder: Any) -> str:
 
 
 def fill_missing(output_dir: Any, config, found: Mapping[str, Any] | None = None) -> int:
-    """Open packages prepared before the setting was on get their chance (read from the ad kept in the package)."""
+    """Open packages prepared before the setting was on get their chance (read from the ad kept in the package), and
+    open packages scored by an older version of these rules get it again (HQ 2026-12-13: packages scored before the
+    MS Office and customer-care equivalents kept their old score and fell under daily_min_chance). A package she
+    already confirmed keeps its score (chance_at_confirmation is the one compared with outcomes)."""
     from pathlib import Path
     import json
     from .safeio import atomic_write_json
@@ -1135,8 +1148,10 @@ def fill_missing(output_dir: Any, config, found: Mapping[str, Any] | None = None
             manifest = json.loads(path.read_text(encoding="utf-8-sig"))
         except (OSError, ValueError):
             continue
-        if isinstance(manifest.get("chance"), Mapping) or manifest.get("submission_status") in {
-                "submitted", "skipped", "expired"}:
+        earlier = manifest.get("chance")
+        if manifest.get("submission_status") in {"submitted", "skipped", "expired"}:
+            continue
+        if isinstance(earlier, Mapping) and (earlier.get("version") == VERSION or manifest.get("confirmed_at")):
             continue
         result = for_job({**manifest, "full_text": package_ad(path.parent)}, found)
         if result is None:

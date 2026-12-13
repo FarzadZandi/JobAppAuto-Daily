@@ -35,9 +35,10 @@ START_ASKED = re.compile(r"eintrittstermin|fr(?:ü|ue)hestm(?:ö|oe)glich|startt
 SALARY_GIVEN = re.compile(r"\d[\d.]*\s*(?:€|eur\b|euro\b)|(?:€|eur)\s*\d|brutto", re.I)
 START_GIVEN = re.compile(r"\bab sofort\b|\bzum (?:\d|n(?:ä|ae)chstm|fr(?:ü|ue)hestm)|\b\d{1,2}\.\s?\d{1,2}\.\s?\d{2,4}|"
                          r"\b(?:januar|februar|m(?:ä|ae)rz|april|mai|juni|juli|august|september|oktober|november|dezember)\b", re.I)
-NAMES = {"keywords_used": "every requirement she has appears in the CV or the letter",
+NAMES = {"keywords_cv": "every requirement she has appears in the CV, in the ad's words",
+         "keywords_letter": "the ad's main requirements she has appear in the letter",
          "missing_not_claimed": "no missing requirement appears as experience",
-         "cv_no_new_line": "the CV changes only order and wording of her own lines",
+         "cv_traced": "every CV statement traces to a line of her files",
          "cv_pages": "the CV has at most two pages",
          "cv_page1": "the ad's main requirements she has are on page 1 of the CV",
          "letter_length": "the letter is one page, 170 to 230 words",
@@ -167,6 +168,12 @@ def compare(claude: Sequence[str], reader: Sequence[str], check: Sequence[str]) 
             "only_check": only(check, claude, reader)}
 
 
+def cv_terms(has: Sequence[Mapping[str, Any]], cv_lines: Sequence[str]) -> dict[str, bool]:
+    """Each requirement she has: True when the CV names it in the ad's words (term overlap, not her line's words)."""
+    return {str(item.get("term") or ""): any(overlap(str(item.get("term") or ""), line) >= 0.5 for line in cv_lines)
+            for item in has if str(item.get("term") or "").strip()}
+
+
 def build(folder: Path, config, context: Mapping[str, Any] | None = None) -> dict[str, Any]:
     from .agentwriter import _applied_for, ad_text, clean_title, current_letter, current_out, letter_words
     folder = Path(folder)
@@ -198,16 +205,25 @@ def build(folder: Path, config, context: Mapping[str, Any] | None = None) -> dic
     def put(name: str, ok: bool | None, detail: Iterable[str] = ()) -> None:
         checks[name] = {"ok": ok, "what": NAMES[name], "detail": [str(item) for item in detail][:8]}
 
-    # b. Use of every requirement
+    # b. Use of every requirement: in the CV in the ad's own words (her line in other words does not count), and the
+    # main ones in the letter (HQ's CV review, 2026-12-13: two checks instead of one).
+    in_cv = cv_terms(has, cv_lines)
     use = []
     for item in has:
-        term, line = str(item.get("term") or ""), str(item.get("her_line") or "")
-        where = next((f"CV: {cv_line}" for cv_line in cv_lines if overlap(term, cv_line) >= 0.5
-                      or (line and overlap(line, cv_line) >= 0.7)), "")
+        term = str(item.get("term") or "")
+        where = next((f"CV: {cv_line}" for cv_line in cv_lines if overlap(term, cv_line) >= 0.5), "")
         where = where or next((f"letter: {sentence}" for _, sentence in sentences if overlap(term, sentence) >= 0.5), "")
         use.append({"term": term, "status": item.get("status"), "where": where or "nowhere"})
-    nowhere = [item["term"] for item in use if item["where"] == "nowhere"]
-    put("keywords_used", not nowhere if has else None, [f"nowhere: {term}" for term in nowhere])
+    not_in_cv = [term for term, found in in_cv.items() if not found]
+    put("keywords_cv", not not_in_cv if has else None,
+        [f"{len(has) - len(not_in_cv)} of {len(has)} in the CV"] + [f"not in the CV: {term}" for term in not_in_cv])
+    main_terms = [str(term) for term in fit.get("requirements") or []]
+    letter_terms = [str(item.get("term") or "") for item in has
+                    if not main_terms or any(same(item.get("term"), term) for term in main_terms)][:5]
+    not_in_letter = [term for term in letter_terms if not any(overlap(term, sentence) >= 0.5 for _, sentence in sentences)]
+    put("keywords_letter", not not_in_letter if letter_terms else None,
+        [f"{len(letter_terms) - len(not_in_letter)} of {len(letter_terms)} in the letter"]
+        + [f"not in the letter: {term}" for term in not_in_letter])
     claimed = []
     for item in missing:
         term = str(item.get("term") or "")
@@ -225,7 +241,16 @@ def build(folder: Path, config, context: Mapping[str, Any] | None = None) -> dic
         changed.append("profile reworded")
     new = [str(item.get("from") or "") for item in cv_changes.get("replacements") or []
            if isinstance(item, dict) and family and fold(item.get("from")) not in fold(family)]
-    put("cv_no_new_line", not new if family else None, [f"not a line of her CV: {line}" for line in new])
+    # Every new statement was checked against her lines when the CV was made (cv_applied.json "trace"); one that did
+    # not trace kept her own line, so the CV holds only traced statements and her own lines.
+    traced = [item for item in applied.get("trace") or [] if isinstance(item, dict)]
+    kept_untraced = [f"{item.get('where')}: {item.get('text')}" for item in traced if not item.get("ok")
+                     and fold(item.get("text")) in fold(cv_text)]
+    replaced = [f"{item['where']}: {'; '.join(item.get('why') or [])}" for item in traced if not item.get("ok")]
+    put("cv_traced", (not new and not kept_untraced) if (family or traced) else None,
+        [f"{sum(1 for item in traced if item.get('ok'))} of {len(traced)} new statements traced"] * bool(traced)
+        + [f"not a line of her CV: {line}" for line in new] + [f"untraced in the CV: {line}" for line in kept_untraced]
+        + [f"her own line kept ({line})" for line in replaced][:4])
     put("cv_pages", (cv_pages <= 2) if cv_pages else None,
         [f"{cv_pages} page{'s' if cv_pages != 1 else ''}"] if cv_pages else ["no CV PDF yet"])
     main = [str(term) for term in fit.get("requirements") or []]

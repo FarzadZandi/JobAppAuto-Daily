@@ -170,6 +170,24 @@ def prompt(ad: str, title: str, employer: str, summary: str) -> str:
             "requirements: die 5 wichtigsten Anforderungen der Anzeige in Stichworten. reason: ein Satz.")
 
 
+def remember_knockout(folder: Path, config, reason: str) -> dict[str, Any]:
+    """The writer stopped this job as a knock-out: kept as the job's verdict under the same key as the cheap check, so
+    the job is "Not for you today" at 0 tokens until the ad or her profile changes."""
+    from .agentwriter import ad_text, write_json
+    folder = Path(folder)
+    manifest = json.loads((folder / "application.json").read_text(encoding="utf-8-sig"))
+    text, _ = ad_text(folder)
+    why = " ".join(str(reason or "the ad requires something she does not have").split())[:300]
+    verdict = {"fit": False, "skip": True, "reason": f"knock-out (writer): {why}", "knockout": why, "requirements": [],
+               "by": "writer", "tokens": 0, "key": verdict_key(text, str(manifest.get("title") or ""),
+                                                             str(manifest.get("employer") or ""), profile_summary(config)),
+               "time": time.strftime("%Y-%m-%dT%H:%M:%S")}
+    from .mysearch import fingerprint
+    verdict["settings"] = fingerprint(config)
+    write_json(folder / "fit_check.json", verdict)
+    return verdict
+
+
 def check(folder: Path, config, *, runner: Callable[..., Any] | None = None, ask=None) -> dict[str, Any]:
     """The verdict for one package, saved as fit_check.json in the package and logged with its tokens."""
     from .agentwriter import ad_text, employer_words, write_json
@@ -195,8 +213,8 @@ def check(folder: Path, config, *, runner: Callable[..., Any] | None = None, ask
                    else "", "by": "rule", "tokens": 0}
         if reason.startswith("knock-out"):
             verdict["reason"] = reason
-    elif earlier.get("by") == "haiku" and same:
-        verdict = {**earlier, "by": "haiku", "tokens": 0, "reused": True}
+    elif earlier.get("by") in {"haiku", "writer"} and same:
+        verdict = {**earlier, "tokens": 0, "reused": True}
     else:
         if employer_words(text) < 60:
             verdict = {"fit": True, "reason": "the ad text could not be read; checked when she pastes it",

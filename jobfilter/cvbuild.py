@@ -19,9 +19,11 @@ import yaml
 from .safeio import discard as _discard, move as _move
 
 EXAMPLE_NAME = "lebenslauf_auswahl.example.yaml"
+# Page use (HQ's CV review, 2026-12-13): the skills on page 1 directly after the profile; then the stations, so page 2
+# holds the older stations, education, projects and languages.
 HEADINGS = (
-    ("profile", "Profil"), ("experience", "Berufserfahrung"), ("education", "Ausbildung"),
-    ("competencies", "Fachkompetenzen"), ("projects", "Projekte"), ("publications", "Publikationen"),
+    ("profile", "Profil"), ("competencies", "Fachkompetenzen"), ("experience", "Berufserfahrung"),
+    ("education", "Ausbildung"), ("projects", "Projekte"), ("publications", "Publikationen"),
     ("languages", "Sprachen"), ("career_breaks", "Studien- und Berufsunterbrechung"), ("interests", "Interessen"),
 )
 SELECTION_KEYS = ("family", "header", "profile", "stations", "education", "competencies", "projects", "publications",
@@ -299,9 +301,12 @@ def render_docx(data: Mapping[str, Any], output: Path, base_dir: Path | None = N
     section = doc.sections[0]
     section.page_height, section.page_width = Cm(29.7), Cm(21)
     section.top_margin = section.bottom_margin = section.left_margin = section.right_margin = Cm(2)
+    compact = bool(data.get("compact"))      # one page when it fits (fit_pages)
     normal = doc.styles["Normal"]
-    normal.font.name, normal.font.size = "Calibri", Pt(10.5)
-    normal.paragraph_format.space_after = Pt(2)
+    normal.font.name, normal.font.size = "Calibri", Pt(10 if compact else 10.5)
+    normal.paragraph_format.space_after = Pt(1 if compact else 2)
+    if compact:
+        normal.paragraph_format.line_spacing = 1.0
     _unicode_bullets(doc)
     name = ""
     blocks = _blocks(data)
@@ -329,8 +334,8 @@ def render_docx(data: Mapping[str, Any], output: Path, base_dir: Path | None = N
             continue  # drawn beside the header lines, in the name's paragraph
         elif kind == "heading":
             paragraph = doc.add_paragraph()
-            paragraph.paragraph_format.space_before = Pt(10)
-            paragraph.paragraph_format.space_after = Pt(3)
+            paragraph.paragraph_format.space_before = Pt(6 if compact else 10)
+            paragraph.paragraph_format.space_after = Pt(2 if compact else 3)
             paragraph.paragraph_format.keep_with_next = True
             run = paragraph.add_run(block[1])
             run.bold = True
@@ -352,7 +357,7 @@ def render_docx(data: Mapping[str, Any], output: Path, base_dir: Path | None = N
             # names by it) and puts the dates at the right margin.
             paragraph.paragraph_format.tab_stops.add_tab_stop(Cm(TEXT_WIDTH_CM), WD_TAB_ALIGNMENT.RIGHT)
             paragraph.paragraph_format.keep_with_next = keeps[index]
-            paragraph.paragraph_format.space_before = Pt(4)
+            paragraph.paragraph_format.space_before = Pt(2 if compact else 4)
             first, rest = station_line(block[3] if len(block) > 3 else (block[1],), block[2])
             paragraph.add_run(first).bold = True
             if block[2]:
@@ -367,6 +372,89 @@ def render_docx(data: Mapping[str, Any], output: Path, base_dir: Path | None = N
     lines = content_lines(data)
     output.with_suffix(".txt").write_text("\n".join(lines), encoding="utf-8")
     return lines
+
+
+LINES_PER_PAGE = 50          # normal layout, A4 with 2 cm margins, Calibri 10.5 (measured on Word PDFs)
+COMPACT_LINES_PER_PAGE = 58  # Calibri 10, single spacing, smaller gaps
+CHARS_PER_LINE = 100
+
+
+def estimated_lines(data: Mapping[str, Any]) -> float:
+    """The CV's height in normal lines, without a converter (tests, a computer without Word)."""
+    import math
+    total = 0.0
+    for block in _blocks(data):
+        kind = block[0]
+        if kind == "photo":
+            continue
+        if kind == "name":
+            total += 1.6
+        elif kind == "heading":
+            total += 1.8
+        elif kind == "entry":
+            total += 1.3 + (1 if len(block[1]) + len(block[2]) > 85 else 0)
+        elif kind == "competency":
+            total += math.ceil((len(block[1]) + len(block[2]) + 2) / (CHARS_PER_LINE - 6))
+        elif kind == "bullet":
+            total += math.ceil(len(block[1]) / (CHARS_PER_LINE - 6))
+        else:
+            total += math.ceil(len(block[1]) / CHARS_PER_LINE)
+    return total
+
+
+def pdf_pages(pdf: Path) -> list[int]:
+    """Lines of text per page of a PDF."""
+    from pypdf import PdfReader
+    return [len([line for line in (page.extract_text() or "").splitlines() if line.strip()])
+            for page in PdfReader(str(pdf)).pages]
+
+
+def fit_pages(data: Mapping[str, Any], output: Path, base_dir: Path | None = None,
+              converter=None) -> dict[str, Any]:
+    """Render the CV; when its second page would be less than half as full as the first, render it compact and keep that if it
+    fits on one page (HQ's CV review, 2026-12-13: no page two-thirds empty). The pages are measured on the PDF of the
+    same converter as the export (Word); without one, estimated. Returns how it was decided."""
+    render_docx(data, output, base_dir)
+    pages: list[int] = []
+    measured = False
+    if converter is not None:
+        pdf = output.with_name(output.stem + ".fit.pdf")
+        try:
+            converter([(output, pdf)])
+            pages, measured = pdf_pages(pdf), True
+        except Exception:  # noqa: BLE001 - no converter here: estimate
+            pages = []
+        finally:
+            try:
+                pdf.unlink()
+            except OSError:
+                pass
+    if not pages:
+        estimate = estimated_lines(data)
+        full, rest = divmod(estimate, LINES_PER_PAGE)
+        pages = [LINES_PER_PAGE] * int(full) + ([int(rest)] if rest else [])
+    result = {"pages": len(pages), "measured": measured, "compact": False, "lines": pages}
+    if len(pages) == 2 and pages[1] < pages[0] / 2:   # 16 of 40 lines stayed two pages
+        compact = {**dict(data), "compact": True}
+        render_docx(compact, output, base_dir)
+        fits = estimated_lines(compact) * LINES_PER_PAGE / COMPACT_LINES_PER_PAGE <= LINES_PER_PAGE
+        if converter is not None and measured:
+            pdf = output.with_name(output.stem + ".fit.pdf")
+            try:
+                converter([(output, pdf)])
+                fits = len(pdf_pages(pdf)) == 1
+            except Exception:  # noqa: BLE001
+                pass
+            finally:
+                try:
+                    pdf.unlink()
+                except OSError:
+                    pass
+        if fits:
+            result.update({"pages": 1, "compact": True})
+        else:
+            render_docx(data, output, base_dir)       # two pages as before
+    return result
 
 
 def keep_with_next(blocks: Sequence[tuple[str, ...]]) -> list[bool]:

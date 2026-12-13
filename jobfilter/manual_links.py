@@ -479,8 +479,10 @@ def process_links(
             continue
         try:
             reason = _known_url_reason(entry.url, config.application_archive_dir / "Bewerbungs_Tracker.xlsx", config.application_output_dir)
-            if reason or store.is_seen(entry.url) or entry.url in pending_urls:
-                result = reason or ("duplicate pending" if entry.url in pending_urls else "duplicate seen URL")
+            # A job the search saw and left out (title gate, far from her targets) is still taken when she adds it by
+            # hand (HQ 2026-12-13, item 6): only a package, a tracker row or a pending paste make it a duplicate.
+            if reason or entry.url in pending_urls:
+                result = reason or "duplicate pending"
                 results.append({"line": line, "result": result})
                 continue
             if is_job_board(entry.url):
@@ -539,8 +541,8 @@ def process_links(
                 results.append({"line": line, "result": "needs ad text", "id": row["id"]})
                 continue
             known_reason = known.match(ad.title, ad.employer)
-            if known_reason or store.is_seen(entry.url, ad.title, ad.employer):
-                results.append({"line": line, "result": known_reason or "duplicate seen job"})
+            if known_reason:
+                results.append({"line": line, "result": known_reason})
                 continue
             item = _score(ad, config)
             scored.append(item)
@@ -623,9 +625,7 @@ def complete_pending(config, pending_path: str | Path, pending_id: str, text: st
         raise ValueError("Employer is missing. Add a line 'Unternehmen: ...' or type it in the employer field.")
     known = KnownPositions.load(config.application_archive_dir / "Bewerbungs_Tracker.xlsx", config.application_output_dir)
     reason = known.match(row.get("title"), company)
-    seen = SeenStore(config.database_path)
-    if not reason and seen.is_seen(str(row["url"]), str(row.get("title") or ""), company):
-        reason = "duplicate seen job"
+    seen = SeenStore(config.database_path)   # seen by the search is no reason to refuse her own job (item 6)
     if reason:
         rows.remove(row); save_pending(pending_path, rows)
         return {"result": reason, "band": ""}

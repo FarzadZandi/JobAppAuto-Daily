@@ -1649,7 +1649,7 @@ class App:
                 "asked": str(manifest.get("daily_asked") or ""), "answer": manifest.get("daily_answer") or {},
                 "chance": (manifest.get("chance") or {}).get("score") if isinstance(manifest.get("chance"), dict) else None,
                 "fit_override": bool(manifest.get("fit_override")), "knockout": str(manifest.get("knockout") or ""),
-                "confirmation": str(manifest.get("send_confirmation") or ""),
+                "confirmation": str(manifest.get("send_confirmation") or ""), "manual": bool(row.get("manual")),
             }
         task = self.task.snapshot()
         return {"extension": self.extension_health(self.config).get("connected", False), "current": self.current,

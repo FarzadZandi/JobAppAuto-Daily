@@ -329,6 +329,8 @@ def prepare(folder: Path, config, note: str = "", run: Path | None = None) -> di
         "family": {"code": family, "name": str(manifest.get("primary_cv_family") or "")},
         "documents_for_anlagen": attachments,
         "note_from_person": note.strip(),
+        # She chose this job herself (Manual job links, or "Prepare anyway"): never a knock-out stop (item 6).
+        "chosen_by_person": str(manifest.get("board") or "").casefold() == "manual" or bool(manifest.get("fit_override")),
         "today": date.today().strftime("%d.%m.%Y"),
     }
     facts = _read(Path(config.evidence_path) if getattr(config, "evidence_path", None) else docs / "nachweise.yaml")
@@ -974,9 +976,96 @@ def build_letter(folder: Path, config, letter: Mapping[str, Any], manifest: Mapp
 # ------------------------------------------------------------------------------------------------------ the CV
 
 
+def _pdf_converter(config):
+    """The export's PDF engine (Word on her PC), to measure the CV's pages; None in tests and without Word."""
+    if os.environ.get("PYTEST_CURRENT_TEST"):
+        return None
+    from .officepdf import convert_to_pdf
+    engine = str(getattr(config, "pdf_engine", "auto") or "auto")
+    return lambda pairs: convert_to_pdf(pairs, engine=engine)
+
+
+def _apply_traced(changes: Mapping[str, Any], selection: dict, cv_data: Mapping[str, Any], config,
+                  stations: Mapping[str, dict], known: Mapping[str, Any], applied: list, skipped: list) -> list[dict]:
+    """The CV in the ad's words (HQ's CV review, 2026-12-13): headline, profile, bullets and skills, each statement
+    with the lines of her files it comes from; a statement that does not trace to them (jobfilter/cvtrace.py) keeps
+    her own line. Returns the trace of every new statement."""
+    from . import cvtrace
+    docs = Path(config.job_documents_dir)
+    facts = _yaml(Path(config.evidence_path)) if getattr(config, "evidence_path", None) else _yaml(docs / "nachweise.yaml")
+    her = cvtrace.sources(selection, cv_data, facts if isinstance(facts, Mapping) else {},
+                          not_hers(docs / "profile_answers.yaml"))
+    trace: list[dict] = []
+
+    def traced(where: str, text: str, cited, station: str = "") -> bool:
+        why = cvtrace.check(text, cited, her, station=station)
+        trace.append({"where": where, "text": text, "from": [str(item) for item in cited or []], "ok": not why, "why": why})
+        if why:
+            skipped.append(f"{where}: kept her own line, because the new one {'; '.join(why)}")
+        return not why
+
+    headline = changes.get("headline")
+    if isinstance(headline, Mapping) and str(headline.get("text") or "").strip():
+        text = " ".join(str(headline["text"]).split())
+        if traced("headline", text, headline.get("from")):
+            selection.setdefault("header", {})["headline"] = text
+            applied.append({"kind": "headline", "where": "headline", "text": text})
+    new_profile = changes.get("profile")
+    if isinstance(new_profile, Mapping):
+        text, cited = " ".join(str(new_profile.get("text") or "").split()), new_profile.get("from")
+    else:   # the older form: a text alone is checked against all her lines
+        text, cited = " ".join(str(new_profile or "").split()), list(her.lines)
+    if text and text != " ".join(str(selection.get("profile") or "").split()) and traced("profile", text, cited):
+        selection["profile"] = text
+        applied.append({"kind": "profile", "where": "profile", "text": text})
+    for station_id, items in dict(changes.get("stations") or {}).items():
+        item = stations.get(str(station_id))
+        if not item or not isinstance(items, list):
+            skipped.append(f"bullets of {station_id}: no such station")
+            continue
+        own = list(item.get("bullets") if item.get("bullets") is not None else known[str(station_id)].get("description") or [])
+        lines: list[str] = []
+        used: set[int] = set()
+        for entry in items:
+            if not isinstance(entry, Mapping):
+                continue
+            text = " ".join(str(entry.get("text") or "").split())
+            cited = [str(name) for name in entry.get("from") or []]
+            if text and traced(f"{station_id}", text, cited, station=str(station_id)):
+                lines.append(text)
+                used |= {int(match.group(1)) for name in cited
+                         for match in [re.fullmatch(rf"{re.escape(str(station_id))}:(\d+)", name)] if match}
+                continue
+            for name in cited:    # her own line instead
+                match = re.fullmatch(rf"{re.escape(str(station_id))}:(\d+)", name)
+                if match and int(match.group(1)) < len(own) and own[int(match.group(1))] not in lines:
+                    lines.append(own[int(match.group(1))])
+                    break
+        # A line with a result (a number: "rund 30 % Marktanteil") is never dropped (HQ's rerun, 2026-12-13: the
+        # writer left out her strongest result in both jobs); it goes after the reworded lines.
+        lines += [line for number, line in enumerate(own) if number not in used and line not in lines
+                  and re.search(r"\d", re.sub(r"\(\d{4}\s*[\u2013-]\s*\d{4}\)|\b(?:19|20)\d{2}\b", "", str(line)))]
+        if lines and lines != own:
+            item["bullets"] = lines
+            applied.append({"kind": "bullets", "where": str(station_id), "text": f"{len(lines)} lines in the ad's words"})
+    skills = [entry for entry in changes.get("skills") or [] if isinstance(entry, Mapping) and entry.get("name")]
+    kept = []
+    # Languages have their own section: not again in the skills block.
+    skills = [entry for entry in skills if str(entry["name"]).strip().casefold() not in {"sprachen", "sprachkenntnisse", "languages"}]
+    for entry in skills[:6]:
+        name, details = " ".join(str(entry["name"]).split()), " ".join(str(entry.get("details") or "").split())
+        if traced("skills", f"{name}: {details}".rstrip(": "), entry.get("from")):
+            kept.append({"name": name, "details": details})
+    if kept:
+        selection["competencies"] = kept
+        applied.append({"kind": "skills", "where": "competencies", "text": ", ".join(item["name"] for item in kept)})
+    return trace
+
+
 def apply_cv(folder: Path, config, changes: Mapping[str, Any], manifest: Mapping[str, Any],
              out: Path | None = None) -> dict[str, Any]:
-    """Order and wording of her family CV's own lines; never a new line. Builds the package's CV DOCX."""
+    """Her family CV in this ad's words: order, wording, headline, profile, bullets and skills, each new statement
+    traced to a line of her files (_apply_traced). Builds the package's CV DOCX."""
     changes = clean_text(dict(changes))
     from . import cvbuild
     from .cvdata import load_cv_data
@@ -1044,20 +1133,17 @@ def apply_cv(folder: Path, config, changes: Mapping[str, Any], manifest: Mapping
         (applied if done else skipped).append({"kind": "wording", "where": where, "text": f"{old} -> {new}",
                                                "reason": str(change.get("reason") or "")} if done
                                               else f"wording in {where}: '{old}' is not in that line")
-    new_profile = str(changes.get("profile") or "").strip()
-    if new_profile and new_profile != str(selection.get("profile") or "").strip():
-        selection["profile"] = new_profile
-        applied.append({"kind": "profile", "where": "profile", "text": new_profile})
+    trace = _apply_traced(changes, selection, cv_data, config, stations, known, applied, skipped)
     content = cvbuild.cv_content(cv_data, selection, profile)
     target = Path(folder) / str(manifest.get("selected_cv") or f"Lebenslauf_{family}.docx")
     temporary = target.with_name(f".{target.stem}.{os.getpid()}.tmp.docx")
-    cvbuild.render_docx(content, temporary, base_dir=Path(config.cv_selection_dir))
+    pages = cvbuild.fit_pages(content, temporary, base_dir=Path(config.cv_selection_dir), converter=_pdf_converter(config))
     try:
         temporary.with_suffix(".txt").unlink()
     except OSError:
         pass
     final = place(temporary, target)
-    record = {"applied": applied, "skipped": skipped, "cv_file": final.name}
+    record = {"applied": applied, "skipped": skipped, "cv_file": final.name, "trace": trace, "pages": pages}
     write_json(Path(out or current_out(folder) or Path(folder) / OUT) / "cv_applied.json", record)
     return record
 
@@ -1247,7 +1333,18 @@ def write(folder: Path, config, manifest: Mapping[str, Any], *, note: str = "",
     executable = ready(runner)
     run = new_run(folder)
     prepare(folder, config, note, run)
-    record = run_session(folder, config, runner, executable, run)
+    try:
+        record = run_session(folder, config, runner, executable, run)
+    except WriterProblem as problem:
+        if problem.kind == "knockout":
+            # Remembered with the cheap check's verdict (HQ 2026-12-13: two jobs went to Sonnet in three runs in a
+            # row): until the ad or her profile changes the job is "Not for you today" at 0 tokens.
+            try:
+                from .fitcheck import remember_knockout
+                remember_knockout(folder, config, str(problem))
+            except Exception:  # noqa: BLE001 - remembering never hides the knock-out itself
+                pass
+        raise
     outputs = read_outputs(run)
     letter = outputs["letter"]
     fixes = normalise(letter) + repair(letter, manifest)

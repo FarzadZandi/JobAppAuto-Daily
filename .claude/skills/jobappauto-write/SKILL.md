@@ -81,6 +81,8 @@ If the ad clearly requires something she does not have, write no files and answe
 (German C1 required, she has B2), travel she excluded (international travel, congress or field trips, when her
 profile says no travel), a required degree or licence she lacks, or a required field she has never worked in.
 "Wünschenswert", "von Vorteil" or "idealerweise" are never knock-outs.
+When the brief says `"chosen_by_person": true`, she chose this job herself: never stop. Write the letter and the
+CV; what she lacks is written as what she wants to take on or learn, never as something she has.
 
 ### One fact, one wording
 When her files describe the same thing in a weaker and a stronger way (she took part in a launch; she led it), use the
@@ -118,21 +120,38 @@ brief lists documents, their kinds ("Zeugnisse", "Arbeitszeugnisse", "Sprachzert
 
 ## The CV changes (cv_changes.json)
 
-Only changes of order and wording of lines that are already in `cv_family.yaml`; never a new claim, never a new line.
+Write her CV for this ad, in the ad's words, from her own lines only. Every new statement names the lines of her
+files it comes from (`from`); the app checks each one and keeps her own line where a statement does not trace:
+a number, tool, language level or activity that no cited line shows is never accepted. Sources: a line of
+`cv_family.yaml` by station id and position (`"musterfirma-vertrieb:1"`, 0 = first line), `"profile"`,
+`"headline"`, `"competency:<name>"`; a fact (`"fact:E004"`); a skill, language or station of her CV data
+(`"skill:Excel"`, `"language:Deutsch"`, `"station:<id>"`).
 ```json
 {
-  "bullet_order": {"<station id>": [2, 0, 1]},
-  "competency_order": ["<competency name>", "..."],
-  "replacements": [{"where": "<station id> | profile | competencies", "from": "Firmenkunden",
-                    "to": "Geschäftskunden", "reason": "the ad's word, same meaning"}],
-  "profile": ""
+  "headline": {"text": "Sachbearbeiterin Vertriebsinnendienst · Kundenservice", "from": ["headline", "station:beispiel-kundenservice"]},
+  "profile": {"text": "<at most 90 words>", "from": ["fact:E001", "musterfirma-vertrieb:1"]},
+  "stations": {"<station id>": [{"text": "<bullet>", "from": ["<station id>:1", "fact:E004"]}]},
+  "skills": [{"name": "Angebots- und Konditionsgestaltung", "details": "Preisanalyse, Abstimmung mit Kunden",
+              "from": ["competency:Angebots- und Konditionsgestaltung"]}]
 }
 ```
-- `bullet_order`: the indexes (0 = first line) of the station's lines in the new order; list every line once.
-- `replacements`: a word or phrase of one line replaced by the ad's word when both mean the same for her. The `from`
-  text must stand in that line exactly.
-- `profile`: a new profile text (at most 90 words) only when the family's profile can say the same facts in the ad's
-  words; "" keeps it. Every fact in it must be in her files.
+- `headline`: the ad's job title in her form, or its closest true form when she has not done that job's main
+  task (no "Einkauf" without a line that shows it). Leave out "(m/w/d)".
+- `profile`: the first sentence names the ad's two or three main tasks that she has done, in the ad's words
+  (the ad's nouns, not her degree): "Erfahrung in der Pflege von Kundenstammdaten im CRM, der Klärung von Preisen
+  und Konditionen mit Kunden und der Abstimmung mit internationalen Herstellern" for an ad that asks for
+  "Stammdaten pflegen", "Klärung von Preisen" and "Korrespondenz mit Lieferanten". Her degree comes after. Every
+  fact in it is in the cited lines.
+- `stations`: per station, its bullets in the new order, each reworded with the ad's term for the same activity
+  where the meaning stays the same ("Preis- und Konditionsgestaltung, Abstimmung mit den Kunden" may read
+  "Angebots- und Konditionsgestaltung in Abstimmung mit den Kunden"; "Anfragenbearbeitung" may read "Bearbeitung
+  von Kundenanfragen", but "Bestellungen" only when a line shows orders). A bullet cites lines of its own station
+  only. Leave out a line that says nothing for this job only when the station keeps at least two; a line with a
+  result or a number (a market share, visits) always stays.
+- `skills`: four to six entries named with the ad's terms ("Stammdatenpflege", "Office-Anwendungen"), only what
+  she has, with her details; what she lacks is not listed (the letter says she wants to take it on). No languages
+  here: they have their own section.
+- Never a new tool, task, number, employer, level or result. Omit a key to keep that part as it is.
 
 ## Keywords (keywords.json)
 
