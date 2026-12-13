@@ -1,6 +1,7 @@
 """Cross-process-safe writes for files held briefly by OneDrive or Office."""
 from __future__ import annotations
 
+import errno
 import json
 import os
 import threading
@@ -62,7 +63,14 @@ def file_lock(
                 except FileNotFoundError:
                     continue
                 except PermissionError:
-                    pass
+                    # A folder where files cannot be deleted (a shell without delete permission on a synced folder,
+                    # Track B 2026-12-13): a stale lock that cannot be removed never blocks; it is taken over.
+                    try:
+                        lock.write_text(f"{os.getpid()} {time.time()}\n", encoding="ascii")
+                        owned = True
+                        break
+                    except OSError:
+                        pass
             if time.monotonic() >= deadline:
                 break
             sleeper(min(0.05, max(0.0, deadline - time.monotonic())))
@@ -73,7 +81,11 @@ def file_lock(
             try:
                 lock.unlink(missing_ok=True)
             except OSError:
-                pass
+                # It cannot be deleted here: mark it stale at once, so the next writer (the app) takes it over.
+                try:
+                    os.utime(lock, (0, 0))
+                except OSError:
+                    pass
 
 
 def _temporary(target: Path) -> Path:
@@ -109,7 +121,11 @@ def _replace_locked(
             try:
                 replacer(temporary, target)
                 return True
-            except PermissionError:
+            except PermissionError as error:
+                if error.errno == errno.EPERM:
+                    # "Operation not permitted": this folder allows no deleting, so no replacing either (a Linux shell
+                    # on a synced folder, Track B 2026-12-13). The file is written in place instead.
+                    return _write_in_place(target, data)
                 if attempt + 1 < count:
                     sleeper(delay)
         return False
@@ -118,6 +134,18 @@ def _replace_locked(
             temporary.unlink(missing_ok=True)
         except OSError:
             pass
+
+
+def _write_in_place(target: Path, data: bytes) -> bool:
+    """Overwrite the file's content without replacing the file; True when it reads back the same."""
+    try:
+        with open(target, "wb") as stream:
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        return target.read_bytes() == data
+    except OSError:
+        return False
 
 
 def atomic_write_bytes(
@@ -150,6 +178,21 @@ def atomic_write_bytes(
 
 def atomic_write_text(path: str | Path, text: str, *, encoding: str = "utf-8", **kwargs) -> bool:
     return atomic_write_bytes(path, text.encode(encoding), **kwargs)
+
+
+def write_text_checked(path: str | Path, text: str, *, encoding: str = "utf-8", **kwargs) -> None:
+    """For a file the person's decision lives in (her attachment list): written or an OSError, never only queued in
+    memory, and read back to be sure."""
+    target = Path(path)
+    data = text.encode(encoding)
+    if not atomic_write_bytes(target, data, **kwargs):
+        with _LOCK:
+            _PENDING.pop(_key(target), None)
+        if not _write_in_place(target, data):
+            raise OSError(f"{target.name} could not be saved (another program holds it, or this folder does not allow "
+                          f"changes). Close it and try again.")
+    if target.read_bytes() != data:
+        raise OSError(f"{target.name} was not saved: it does not read back as written. Try again.")
 
 
 def atomic_write_json(path: str | Path, value: object, *, indent: int | None = 2) -> bool:

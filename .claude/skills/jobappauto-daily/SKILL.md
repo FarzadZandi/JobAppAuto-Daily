@@ -9,11 +9,11 @@ Work in the JobAppAuto folder. Spend as few tokens as possible: the app does the
 pass on her answers. Never tick a consent box, solve a CAPTCHA, type a password or create an account.
 
 1. Run and wait (it ends by itself). Scheduled task: `auto` (runs only when due); by hand: `run`.
-   Mac: `./"Run daily (Mac).command" auto`   Windows: `"Run daily (Windows).bat" auto`
+   Mac: `bash "./Run daily (Mac).command" auto`   Windows: `"Run daily (Windows).bat" auto`
    If it prints `"due": false`, stop at once: no message.
    If `signed_out` is set: one notification with that sentence, then stop.
-   The app checks each job cheaply, writes letters and has Claude in Chrome fill the forms itself (one short
-   session per form). It prints one JSON line: `ask` (the READY jobs), `sent`, `for_her`, `failed`, `next` and
+   The app checks each job cheaply, writes letters and has Claude in Chrome fill the forms itself (one session
+   per run). It prints one JSON line: `ask` (the READY jobs), `sent`, `for_her`, `failed`, `next` and
    `not_today` (counts), `counts` (plain sentences), `browser_help`, `today` (the file Today.md). Read nothing else.
 2. Do not fill forms yourself. `browser_help` entries are named in the message of step 6 (Chrome or the Claude
    extension needs her once).

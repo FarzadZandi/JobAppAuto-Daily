@@ -667,12 +667,15 @@ def load_index(path: str | Path) -> dict[str, object]:
 
 
 def save_index(path: str | Path, index: Mapping[str, object]) -> Path:
-    from .safeio import atomic_write_text
+    from .safeio import write_text_checked
     ordered = {"version": INDEX_VERSION, "files": list(index.get("files") or []), "documents": list(index.get("documents") or [])}
     if index.get("types"):
         ordered["types"] = list(index.get("types") or [])   # the person's named files (jobfilter/attachtypes.py)
     text = INDEX_HEADER + yaml.safe_dump(ordered, allow_unicode=True, sort_keys=False, width=120)
-    atomic_write_text(Path(path), text)
+    try:
+        write_text_checked(Path(path), text)   # her decisions: saved and read back, or a clear error
+    except OSError as error:
+        raise AttachmentError(str(error)) from error
     return Path(path)
 
 

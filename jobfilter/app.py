@@ -753,6 +753,30 @@ class App:
             imports / "manual_drafts.json", imports / "manual_results.json",
         )
 
+    def attachments_changed(self, config: Config) -> bool:
+        """True when her attachment list or an attachment file changed since the extension's data was written
+        (Track B, HQ 2026-12-13): every form then gets a fresh export first."""
+        if not getattr(config, "attachment_index", False):
+            return False
+        from .attachtypes import attachments_key
+        try:
+            data = json.loads((config.autofill_extension_dir / "data" / "data.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return False
+        if "attachments_key" not in data:
+            # Written before the fingerprint existed: stale only for a person with the named files (Anlagen), so her
+            # first run after this update exports again; older setups keep their data.
+            from .attachtypes import folder as anlagen
+            return anlagen(config.job_documents_dir).is_dir()
+        return data.get("attachments_key") != attachments_key(config.attachment_index_path, config.job_documents_dir)
+
+    def refresh_attachments(self) -> dict[str, object]:
+        """After "Confirm this list": the extension's data of the open prepared jobs again, with her files."""
+        try:
+            return self._export("", make_pdf=True)
+        except Exception as error:  # noqa: BLE001 - the next form refreshes it; the page says why
+            return {"error": str(error)[:300]}
+
     def exported(self, config: Config) -> set[str]:
         """IDs of the packages whose PDFs are in the extension, so their forms can be filled."""
         data_file = config.autofill_extension_dir / "data" / "data.json"
@@ -2210,7 +2234,7 @@ class App:
                     if item["application_id"] == application_id), None)
         if row is None or row["submission_status"] not in {"needs_hook", "not_submitted", "approved", "opened"}:
             raise ValueError("This application is no longer open.")
-        if application_id in self.exported(config):
+        if application_id in self.exported(config) and not self.attachments_changed(config):
             self.form_ready[application_id] = time.monotonic()
             self.prepare_errors.pop(application_id, None)
             return {"id": application_id, "prepared": False}
@@ -2791,7 +2815,12 @@ class App:
             return self.daily_answer(str(body.get("id") or ""), str(body.get("answer") or ""), str(body.get("by") or "phone"))
         if path == "/api/my-search":
             from . import mysearch
-            return mysearch.save(self.config, self.config_path, body)
+            saved = mysearch.save(self.config, self.config_path, body)
+            if body.get("attachments_confirm") or body.get("attachments_other"):
+                refreshed = self.refresh_attachments()
+                saved["extension"] = ("refreshed: " + ", ".join(map(str, refreshed.get("packages") or []))
+                                      if "error" not in refreshed else f"not refreshed: {refreshed['error']}")
+            return saved
         if path == "/api/form-data":
             return self.form_data(str(body.get("id") or ""))
         if path == "/api/daily-sent":

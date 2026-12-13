@@ -1101,8 +1101,12 @@ def send(folder: Path, client: Client, ids: list[str] | str, config, daily: "Run
                       else str((extras.get(application_id, {}).get("form_result") or {}).get("why") or "the form could not be opened"))
             body = {"id": application_id, "ok": False, "reason": reason}
         else:
-            ok = bool(result.get("sent") and result.get("confirmation") and not result.get("uploads_empty"))
-            body = {"id": application_id, "ok": ok, "reason": "" if ok else plain(result),
+            # The page confirmed it: it was sent, whatever else is noted (the rehearsal of 2026-12-13 showed a confirmed
+            # send not counted because an optional field stayed empty). A file that did not go along is named.
+            ok = bool(result.get("sent") and result.get("confirmation"))
+            missing = [str(item) for item in result.get("uploads_empty") or []]
+            body = {"id": application_id, "ok": ok, "reason": plain(result) if not ok else
+                    ("sent; not attached: " + ", ".join(missing) if missing else ""),
                     "confirmation": result.get("confirmation") or "" if ok else ""}
         try:
             recorded.append(client.post("api/daily-sent", body))

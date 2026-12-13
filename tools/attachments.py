@@ -192,7 +192,11 @@ def _typed(args: argparse.Namespace) -> tuple[Path, dict]:
 def cmd_types(args: argparse.Namespace) -> int:
     path, index = _typed(args)
     types.refresh(index, args.docs)
-    at.save_index(path, index)
+    try:
+        at.save_index(path, index)
+    except at.AttachmentError as error:
+        print(f"Problem: {error}")
+        return 1
     for line in types.explain():
         print(line)
     print("What the folder holds now:")
@@ -208,10 +212,10 @@ def cmd_type(args: argparse.Namespace) -> int:
     path, index = _typed(args)
     try:
         entry = types.set_other(index, args.file, kind=args.as_type or "", label=args.label or "")
-    except ValueError as error:
+        at.save_index(path, index)
+    except (ValueError, at.AttachmentError) as error:
         print(f"Problem: {error}")
         return 1
-    at.save_index(path, index)
     print(f"Recorded: {entry['file']} as {entry['as']}, label \"{entry['label']}\" (confirm the list again)")
     return 0
 
@@ -220,7 +224,15 @@ def cmd_confirm_types(args: argparse.Namespace) -> int:
     path, index = _typed(args)
     types.refresh(index, args.docs)
     index["types"] = types.confirm(index["types"])
-    at.save_index(path, index)
+    try:
+        at.save_index(path, index)
+        saved = at.load_index(path)
+    except at.AttachmentError as error:
+        print(f"Problem: not confirmed: {error}")
+        return 1
+    if not saved.get("types") or not all(entry.get("confirmed") for entry in saved["types"]):
+        print(f"Problem: not confirmed: {path.name} does not hold the confirmation after saving. Try again.")
+        return 1
     print("Confirmed:")
     for line in types.setup_lines(index["types"]):
         print(f"  {line}")

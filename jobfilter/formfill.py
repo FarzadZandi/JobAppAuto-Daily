@@ -48,10 +48,24 @@ def workdir(config) -> Path:
     return writer_work(config).parent / "form_work"
 
 
-def command(executable: str, config) -> list[str]:
-    """Only Read and Write in the working folder plus the Claude in Chrome tools; no other MCP server, no slash
-    commands, no saved session; anything else is denied without a prompt. Stream output: tokens per form."""
+# Tokens, HQ 2026-12-13: a form session's start-up was 113,555 tokens (first request), with 154 tools loaded:
+# every MCP server of the account (claude.ai connectors such as Drive, Docs, Sheets, Elicit, Microsoft 365, and the
+# plugins' servers). Writer B's sessions without them start at about 13,700. Only Claude in Chrome is needed here.
+LEAN = ["--strict-mcp-config", "--setting-sources", "project"]
+LEAN_ENV = {"ENABLE_CLAUDEAI_MCP_SERVERS": "false"}
+LEAN_REFUSED = "lean_refused.json"   # in form_work: this Claude Code dropped Claude in Chrome with LEAN; not tried again
+
+
+def lean_ok(config) -> bool:
+    return not (workdir(config) / LEAN_REFUSED).is_file()
+
+
+def command(executable: str, config, *, lean: bool = True) -> list[str]:
+    """Only Read and Write in the working folder plus the Claude in Chrome tools; no other MCP server (``lean``: none
+    of the account's connectors or plugins), no slash commands, no saved session; anything else is denied without a
+    prompt. Stream output: tokens per form."""
     return [executable, "-p", "--chrome", "--model", str(getattr(config, "form_model", "haiku") or "haiku"),
+            *(LEAN if lean else []),
             # Claude Code checks a file write against the Edit rules too (as Writer B's command does): without
             # Edit(./**) a result file was refused under dontAsk (HQ's run of 2026-12-13, "wrote no result").
             "--tools", TOOLS, "--allowedTools", "Read", "Write(./**)", "Edit(./**)", "mcp__claude-in-chrome", CHROME_TOOLS,
@@ -69,6 +83,32 @@ def chrome_ready(executable: str, runner: Callable[..., Any] = subprocess.run) -
     missing = [flag for flag in ("--chrome", "--permission-prompts", "--allowedTools")
                if not re.search(rf"(?<![\w-]){re.escape(flag)}(?![\w-])", text)]
     return ("this Claude Code has no " + ", ".join(missing) + "; update it: claude update") if missing else ""
+
+
+def session_tools(stream: str) -> list[str] | None:
+    """The tools the session loaded (Claude Code's init line), or None when the stream has none."""
+    for line in str(stream or "").splitlines():
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(event, dict) and event.get("type") == "system" and event.get("subtype") == "init":
+            return [str(name) for name in event.get("tools") or []]
+    return None
+
+
+def startup_tokens(stream: str) -> int:
+    """The first request's input: what the session costs before any form (system prompt, tools, skill, forms)."""
+    for line in str(stream or "").splitlines():
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(event, dict) and event.get("type") == "assistant":
+            usage = (event.get("message") or {}).get("usage") or {}
+            return sum(int(usage.get(key) or 0) for key in ("input_tokens", "cache_creation_input_tokens",
+                                                            "cache_read_input_tokens"))
+    return 0
 
 
 def _tokens(usage: Mapping[str, Any]) -> int:
@@ -175,7 +215,8 @@ def log(config, application_id: str, record: Mapping[str, Any]) -> None:
                   "mode": record.get("mode"), "model": record.get("model"), "position": record.get("position"),
                   "forms_in_session": record.get("forms_in_session"), "seconds": record.get("seconds"),
                   "tokens": int(record.get("tokens") or 0), "cache_reads": int(record.get("cache_reads") or 0),
-                  "stopped_at": record.get("stopped_at"), "steps": record.get("steps")})
+                  "stopped_at": record.get("stopped_at"), "steps": record.get("steps"),
+                  **{key: record[key] for key in ("tools_loaded", "lean", "startup_tokens") if key in record}})
 
 
 def fill_all(forms: Sequence[Mapping[str, Any]], config, *, mode: str = "fill", base_url: str = "",
@@ -186,6 +227,7 @@ def fill_all(forms: Sequence[Mapping[str, Any]], config, *, mode: str = "fill", 
     from .claude_writer import NO_WINDOW, _plan_env
     ids = [str(item.get("id") or "") for item in forms if item.get("id")]
     results: dict[str, dict[str, Any]] = {}
+    session: dict[str, Any] = {}
     model = getattr(config, "form_model", "haiku")
 
     def finish(per: Mapping[str, Mapping[str, int]] | None = None, seconds: float = 0.0) -> dict[str, dict[str, Any]]:
@@ -195,6 +237,8 @@ def fill_all(forms: Sequence[Mapping[str, Any]], config, *, mode: str = "fill", 
             result.update({"mode": mode, "model": model, "position": position, "forms_in_session": len(ids),
                            "seconds": seconds if position == 1 else None, "tokens": usage.get("tokens", 0),
                            "cache_reads": usage.get("cache_reads", 0)})
+            if position == 1:
+                result.update(session)   # tools loaded, lean or not, the start-up's tokens
             if mode != "send":
                 result["sent"], result["confirmation"] = False, ""
             log(config, application_id, result)
@@ -238,22 +282,42 @@ def fill_all(forms: Sequence[Mapping[str, Any]], config, *, mode: str = "fill", 
                                          encoding="utf-8")
         started = time.perf_counter()
         stream, errors, failed, cut = "", "", False, ""
-        argv = command(executable, config)
-        try:
-            done = runner(argv, input=PROMPT, capture_output=True, text=True, encoding="utf-8",
-                          errors="replace", cwd=str(work), env=_plan_env(thinking_off=True), timeout=timeout,
-                          creationflags=NO_WINDOW)
-            stream = str(getattr(done, "stdout", "") or "")
-            errors = str(getattr(done, "stderr", "") or "")
-            failed = bool(getattr(done, "returncode", 0))
-        except subprocess.TimeoutExpired as error:
-            raw = error.stdout or b""
-            stream = raw.decode("utf-8", "replace") if isinstance(raw, bytes) else str(raw)
-            raw = error.stderr or b""
-            errors = raw.decode("utf-8", "replace") if isinstance(raw, bytes) else str(raw)
-            cut = f"no result within {timeout} seconds"
-        except OSError as error:
-            return everyone("unavailable", f"Claude Code could not be started: {error}")
+        lean = lean_ok(config)
+        for attempt in (1, 2):
+            argv = command(executable, config, lean=lean)
+            environment = {**_plan_env(thinking_off=True), **(LEAN_ENV if lean else {})}
+            try:
+                done = runner(argv, input=PROMPT, capture_output=True, text=True, encoding="utf-8",
+                              errors="replace", cwd=str(work), env=environment, timeout=timeout,
+                              creationflags=NO_WINDOW)
+                stream = str(getattr(done, "stdout", "") or "")
+                errors = str(getattr(done, "stderr", "") or "")
+                failed = bool(getattr(done, "returncode", 0))
+            except subprocess.TimeoutExpired as error:
+                raw = error.stdout or b""
+                stream = raw.decode("utf-8", "replace") if isinstance(raw, bytes) else str(raw)
+                raw = error.stderr or b""
+                errors = raw.decode("utf-8", "replace") if isinstance(raw, bytes) else str(raw)
+                cut = f"no result within {timeout} seconds"
+            except OSError as error:
+                return everyone("unavailable", f"Claude Code could not be started: {error}")
+            loaded = session_tools(stream)
+            if lean and attempt == 1 and loaded is not None and not any(name.startswith("mcp__claude-in-chrome")
+                                                                      for name in loaded):
+                # This Claude Code drops Claude in Chrome without the account's MCP settings: remembered, and the
+                # session runs again with them (once; every later run starts that way).
+                keep_log(config, stream, errors, argv, ids)
+                (work / LEAN_REFUSED).write_text(json.dumps({"tools": loaded[:40], "time": time.strftime(
+                    "%Y-%m-%dT%H:%M:%S")}), encoding="utf-8")
+                for old in work.glob("result_*.json"):
+                    try:
+                        old.unlink()
+                    except OSError:
+                        pass
+                lean, cut = False, ""
+                continue
+            break
+        session = {"tools_loaded": len(loaded or []), "lean": lean, "startup_tokens": startup_tokens(stream)}
         session_log = keep_log(config, stream, errors, argv, ids)
         seconds = round(time.perf_counter() - started, 1)
         for application_id in ids:

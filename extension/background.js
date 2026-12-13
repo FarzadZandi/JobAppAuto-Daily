@@ -594,11 +594,14 @@ async function uploadsOnly(tab, entry, pkg, data, page) {
   const report = fields.filter((field) => field.kind === 'file' && !field.uploadWarning).map((field) => {
     const ok = ['attached', 'kept', 'unconfirmed'].includes(field.status);
     const left = String(field.value || '').split('\n').slice(1).join(' ').trim();
-    return { field: label(field), files: ok ? names(field) : [], status: field.status,
-      why: ok ? left : (String(field.value || '').trim() || field.status).slice(0, 200) };
+    // A field with nothing meant for it (an optional "Weitere Dokumente" when no file is left) is not a failed upload
+    // (send rehearsal 2026-12-13: it kept a confirmed send from counting).
+    const nothing = !ok && field.status === 'manual' && !String(field.value || '').trim();
+    return { field: label(field), files: ok ? names(field) : [], status: field.status, nothing,
+      why: ok ? left : nothing ? 'nothing to attach here' : (String(field.value || '').trim() || field.status).slice(0, 200) };
   });
   const notes = fields.filter((field) => field.uploadWarning).map((field) => String(field.value || '').slice(0, 200));
-  const empty = report.filter((item) => !item.files.length).map((item) => item.field);
+  const empty = report.filter((item) => !item.files.length && !item.nothing).map((item) => item.field);
   const lines = report.length ? report.map((item) => (item.files.length ? `${item.field}: ${item.files.join(', ')}${item.why ? ` (${item.why})` : ''}`
     : `${item.field}: empty (${item.why})`)) : ['no file field on this page'];
   await badge('done', ['jobfilter uploads: done', ...lines, ...notes].join('\n'));

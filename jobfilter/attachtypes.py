@@ -270,3 +270,21 @@ def explain() -> list[str]:
     lines.append(f"  {OTHER_FOLDER}/: any other file (a driving licence, a portfolio); you give each a type and a label")
     lines.append("A file that still says PLATZHALTER counts as missing and is never sent.")
     return lines
+
+
+def attachments_key(index_path: str | Path | None, docs_dir: str | Path) -> str:
+    """A fingerprint of the attachment list and of every attachment file (Anlagen and the older Attachements): the
+    extension's data is stale when it was exported under another one (Track B, HQ 2026-12-13: her real documents
+    added after jobs were prepared must go out with them)."""
+    digest = hashlib.sha256()
+    if index_path and Path(index_path).is_file():
+        digest.update(Path(index_path).read_bytes())
+    for name in (FOLDER, "Attachements"):
+        root = Path(docs_dir) / name
+        if not root.is_dir():
+            continue
+        for path in sorted(root.rglob("*"), key=lambda item: item.as_posix().casefold()):
+            if path.is_file():
+                stat = path.stat()
+                digest.update(f"{path.relative_to(root).as_posix()}|{stat.st_size}|{stat.st_mtime_ns}\n".encode("utf-8"))
+    return digest.hexdigest()[:16]

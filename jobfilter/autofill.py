@@ -685,6 +685,9 @@ def export_autofill(
         "queue_total": max(queue_total, len(packages)) if queue_total else 0,
         "mode": "uploads" if extension_mode == "uploads" else "full",
     }
+    if attachment_index is not None:
+        from .attachtypes import attachments_key
+        payload["attachments_key"] = attachments_key(attachment_index, docs_root)
     cv_data = "off"
     if cv_data_path is not None:
         from .cvdata import CvDataError, load_cv_data
