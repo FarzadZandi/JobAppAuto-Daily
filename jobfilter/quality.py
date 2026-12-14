@@ -30,6 +30,7 @@ STOP = {"und", "oder", "mit", "der", "die", "das", "den", "dem", "des", "ein", "
 LEARN = re.compile(r"\b(lernen|lerne|einarbeiten|einzuarbeiten|vertiefen|aneignen|anzueignen|kennenlernen|aufbauen|"
                    r"weiterentwickeln|erweitern|ausbauen|m(?:ö|oe)chte|w(?:ü|ue)rde gern|bereit|motiviert|freue mich darauf|"
                    r"Interesse)\b", re.IGNORECASE)
+LANGUAGE = re.compile(r"\b(deutsch|englisch|german|english|franzoesisch|french|spanisch|spanish|italienisch|italian)")
 SALARY_ASKED = re.compile(r"gehaltsvorstellung|gehaltswunsch|gehaltserwartung|salary expectation|verg(?:ü|ue)tungsvorstellung", re.I)
 START_ASKED = re.compile(r"eintrittstermin|fr(?:ü|ue)hestm(?:ö|oe)glich|starttermin|verf(?:ü|ue)gbarkeit|earliest start", re.I)
 SALARY_GIVEN = re.compile(r"\d[\d.]*\s*(?:€|eur\b|euro\b)|(?:€|eur)\s*\d|brutto", re.I)
@@ -220,7 +221,13 @@ def build(folder: Path, config, context: Mapping[str, Any] | None = None) -> dic
     main_terms = [str(term) for term in fit.get("requirements") or []]
     letter_terms = [str(item.get("term") or "") for item in has
                     if not main_terms or any(same(item.get("term"), term) for term in main_terms)][:5]
-    not_in_letter = [term for term in letter_terms if not any(overlap(term, sentence) >= 0.5 for _, sentence in sentences)]
+    def language_named(term: str) -> bool:
+        # A language level above hers is never asked for: naming the language with her real level counts
+        # ("sehr gute Deutschkenntnisse" with B2; HQ 13 Dec night, 4c).
+        found = LANGUAGE.search(fold(term))
+        return bool(found) and any(found.group(1)[:5] in fold(sentence) for _, sentence in sentences)
+    not_in_letter = [term for term in letter_terms if not any(overlap(term, sentence) >= 0.5 for _, sentence in sentences)
+                     and not language_named(term)]
     put("keywords_letter", not not_in_letter if letter_terms else None,
         [f"{len(letter_terms) - len(not_in_letter)} of {len(letter_terms)} in the letter"]
         + [f"not in the letter: {term}" for term in not_in_letter])

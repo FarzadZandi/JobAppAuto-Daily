@@ -1822,6 +1822,10 @@ class App:
         for link in candidates:
             if link and not JOB_BOARD.search(urlsplit(link).netloc):
                 return link, "employer"
+        site = str(manifest.get("site_search") or "")
+        if re.fullmatch(r"https?://[^\s\"'<>]+", site):
+            # The daily run lets Claude in Chrome look for this job on the employer's own site (HQ 13 Dec night).
+            return site, "employer site"
         return str(row["application_url"] or manifest.get("url") or ""), "job board"
 
     def go_page(self, application_id: str) -> str:
@@ -1887,9 +1891,12 @@ class App:
         profile = data.get("profile") or {}
         held = bool(package.get("letter_hold") or package.get("letter_pending"))
         link, kind = self.form_link(row)
+        from .applyroute import ad_source
+        source = ad_source(self.manifest(row))
         return {"id": application_id, "title": row["title"], "employer": row["employer"],
                 "url": link or str((package.get("urls") or [""])[0]), "link_kind": kind,
-                "person": {key: profile.get(key) for key in keep if str(profile.get(key) or "").strip()},
+                "person": {**{key: profile.get(key) for key in keep if str(profile.get(key) or "").strip()},
+                           "source": source},
                 "letter_text": "" if held else str(package.get("letter_text") or ""),
                 "files": {"cv": path(package.get("cv")), "letter": "" if held else path(package.get("letter")),
                           "attachments": [item for item in attachments if item],
@@ -2361,9 +2368,9 @@ class App:
             ad_text = (folder / "stellenanzeige.txt").read_text(encoding="utf-8", errors="replace")
         except OSError:
             ad_text = ""
+        from .agentwriter import current_letter
+        letter = current_letter(folder)
         if letter_in_body(ad_text):
-            from .agentwriter import current_letter
-            letter = current_letter(folder)
             profile = load_profile(config.applicant_profile_path)
             name = " ".join(str(profile.get(key) or "") for key in ("first_name", "last_name")).strip()
             parts = [str(letter.get("greeting") or "Sehr geehrte Damen und Herren,"),
@@ -2379,7 +2386,7 @@ class App:
                                                            *self._restricted_for_mail(row, uploads)],
             fallback_files=() if uploads is None else list(uploads.categories.values()),
             file_stem=str(getattr(config, "applicant_file_stem", "") or ""),
-            letter_body=letter_body,
+            letter_body=letter_body, greeting=str(letter.get("greeting") or ""), ad_text=ad_text,
         )
         if not show:   # the daily run builds the draft only; the person opens it from the list
             return draft

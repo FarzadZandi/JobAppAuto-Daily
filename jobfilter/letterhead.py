@@ -17,10 +17,10 @@ _CONTACT_WORDS = (r"Ansprechpartner(?:in)?|Ansprechperson|Kontaktperson|Kontakt|
 _NAME = r"[A-ZÄÖÜ][a-zäöüß]+(?:-[A-ZÄÖÜ][a-zäöüß]+)?"
 CONTACT = re.compile(
     rf"(?:{_CONTACT_WORDS})[^\n.!?]{{0,60}}?\b(Frau|Herrn?)\s+((?:(?:Dr\.|Prof\.)\s+)*)((?:{_NAME}\s+)?{_NAME})\b")
-_STREET_ENDINGS = r"(?:stra(?:ß|ss)e|str\.|weg|allee|platz|ring|gasse|damm|ufer|chaussee|markt)"
+_STREET_ENDINGS = r"(?i:stra(?:ß|ss)e|str\.|weg|allee|platz|ring|gasse|damm|ufer|chaussee|markt)"
 STREET = re.compile(
-    rf"\b((?:[A-ZÄÖÜ][\wäöüß.-]*[ -])?[A-ZÄÖÜ]?[\wäöüß.-]*{_STREET_ENDINGS}\s+\d+[a-zA-Z]?(?:\s*[-–]\s*\d+[a-zA-Z]?)?)"
-    r"\s*,?\s*(?:D-)?(\d{5})\s+([A-ZÄÖÜ][\wäöüß.-]+(?:\s(?:am|an der|im|bei|ob der)\s[A-ZÄÖÜ][\wäöüß.-]+)?)")
+    rf"\b((?:[A-ZÄÖÜ][\wäöüß.-]*[ -])?[A-ZÄÖÜ]?[\wäöüß.-]*{_STREET_ENDINGS}\s+\d+[a-zA-Z]?(?:/\d+)?(?:\s*[-–]\s*\d+[a-zA-Z]?)?)"
+    r"\s*[,•|·]?\s*(?:D-)?(\d{5})\s+((?:(?:Bad|Schwäbisch|Sankt|St\.|Bergisch|Hann\.|Frankfurt am|Halle \(Saale\))\s)?[A-ZÄÖÜ][\wäöüß.-]+(?:\s(?:am|an der|im|bei|ob der)\s[A-ZÄÖÜ][\wäöüß.-]+)?)")
 _NOT_A_NAME = {"Frau", "Herr", "Herrn", "Team", "Personal", "Recruiting", "Bewerbung", "Bewerbungen", "Unternehmen"}
 
 
@@ -62,7 +62,14 @@ def address(ad: str) -> tuple[str, str] | None:
     match = STREET.search(text)
     if not match:
         return None
-    return " ".join(match.group(1).split()), f"{match.group(2)} {match.group(3)}"
+    street = " ".join(match.group(1).split())
+    words = street.split(" ")
+    # A word before a one-word street ("Personalmanagement Musterstraße 6") is the line before it, not the street; it
+    # belongs only to a two-word street ("Heilbronner Straße 4", "Am Markt 1"; HQ's run of 14 Dec).
+    if len(words) >= 3 and not re.fullmatch(r"(?i)(?:stra(?:ß|ss)e|str\.|weg|platz|allee|ring|gasse|markt|damm|ufer|"
+                                            r"steig|pfad|chaussee|berg|hof|park|tor|graben|kai)", words[1]):
+        street = " ".join(words[1:])
+    return street, f"{match.group(2)} {match.group(3)}"
 
 
 def attachments_line(attachments: Sequence[str]) -> str:

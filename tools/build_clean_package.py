@@ -15,6 +15,8 @@ Usage:
   --with-dev    keep the developer material too (tests, benchmarks and their raw data, persona runs, measurement
                 double-click files, CI workflow); the default is the install package for a person
   --git-init    create a git repository in OUT with one commit "JobAppAuto <version>, clean package"
+  --person      the folder whose Job App Docs and out/applications name her employers, station ids and contacts and
+                the employers of every job (default: this folder): a package naming one of them is not clean
   --private     YAML files whose values must not appear in the package (for example the owner's bewerberprofil.yaml,
                 antworten.yaml and config.yaml, read from his own folder); every value of 4 or more characters is
                 searched in every text file of the package
@@ -153,6 +155,78 @@ def private_values(paths: list[Path]) -> list[str]:
                    and not re.search(r"[/\\]|\.(?:ya?ml|json|docx|pdf|xlsx|txt|csv)$", value, re.I)})
 
 
+# Words that are part of many company names and would match everywhere on their own.
+GENERIC_NAME_WORDS = frozenset("""gmbh mbh ag se kg kgaa ohg ug co e.v. holding group gruppe deutschland germany europe
+international service services solutions consulting personal personaldienstleistungen technik systems software
+stein raum form gesellschaft unternehmen handel industrie persona technische engineering""".split())
+
+
+def person_names(folder: Path) -> list[str]:
+    """Her employers, her contacts and every employer and contact person of her applications, read from her own
+    folder at build time (never written into the code): a package that names one of them is not clean (HQ, 13 Dec:
+    station ids from her employers, a contact person's name and employers of her jobs reached the code twice)."""
+    import yaml
+    folder = Path(folder)
+    names: set[str] = set()
+
+    def add(value) -> None:
+        text = " ".join(str(value or "").split()).strip(" ,;")
+        if len(text) >= 4:
+            names.add(text)
+        # The distinctive first word of a company name ("Nordwind" of "Nordwind Handel GmbH"), when it is written
+        # with a capital and is no common word.
+        first = re.split(r"[\s,/&()]+", text)[0] if text else ""
+        if len(first) >= 5 and first[0].isupper() and first.casefold() not in GENERIC_NAME_WORDS:
+            names.add(first)
+
+    def load(path: Path):
+        try:
+            return yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        except (OSError, ValueError):
+            return {}
+
+    docs = folder / "Job App Docs"
+    cv = load(docs / "lebenslauf_daten.yaml")
+    for station in (cv.get("work") or []) if isinstance(cv, dict) else []:
+        add(station.get("employer"))
+        if str(station.get("id") or "").strip():
+            names.add(str(station["id"]).strip())
+    facts = load(docs / "nachweise.yaml")
+    for entry in (facts.get("entries") or []) if isinstance(facts, dict) else []:
+        if str(entry.get("station") or "").strip():
+            names.add(str(entry["station"]).strip())
+    for path in sorted((folder / "out" / "applications").glob("*/application.json")):
+        try:
+            manifest = json.loads(path.read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError):
+            continue
+        add(manifest.get("employer"))
+        for letter in path.parent.glob("writer_runs/*/letter.json"):
+            try:
+                contact = (json.loads(letter.read_text(encoding="utf-8")).get("recipient") or {}).get("contact")
+            except (OSError, ValueError):
+                contact = ""
+            contact = re.sub(r"^(?:Frau|Herr|Dr\.|Prof\.)\s+", "", str(contact or "")).strip()
+            if len(contact.split()) >= 2:
+                names.add(contact)
+    return sorted(names, key=str.casefold)
+
+
+def name_findings(out: Path, names: list[str]) -> list[str]:
+    """Files of the package that name one of her employers or contacts (a whole word, any case)."""
+    findings = []
+    patterns = [(name, re.compile(rf"(?<![\w-]){re.escape(name)}(?![\w-])", re.I)) for name in names]
+    for path in sorted(out.rglob("*")):
+        relative = path.relative_to(out).as_posix()
+        if not path.is_file() or relative.startswith(".git/") or path.suffix.lower() not in TEXT:
+            continue
+        text = path.read_text(encoding="utf-8", errors="ignore")
+        for name, pattern in patterns:
+            if pattern.search(text):
+                findings.append(f"{relative}: names an employer or contact of her files ({name[:3]}...)")
+    return findings
+
+
 def example_values(out: Path) -> set[str]:
     """Values of the package's own example files: fictional, allowed in the package."""
     import yaml
@@ -221,7 +295,7 @@ def git_init(out: Path, version: str) -> None:
 
 
 def build(out: Path, *, ref: str = "HEAD", with_dev: bool = False, init: bool = False,
-          private: list[Path] | None = None) -> dict:
+          private: list[Path] | None = None, person: Path | None = ROOT) -> dict:
     out = Path(out)
     if out.exists() and any(out.iterdir()):
         raise SystemExit(f"{out} is not empty: choose a new folder")
@@ -246,6 +320,13 @@ def build(out: Path, *, ref: str = "HEAD", with_dev: bool = False, init: bool = 
     write_version(out, ref_hash, with_dev)
     examples = example_values(out)
     findings, review = scan(out, [value for value in private_values(private or []) if value not in examples])
+    if person is not None:
+        # A tool vendor the glossary names on purpose (product vocabulary) is no finding.
+        glossary = out / "jobfilter" / "data" / "glossary.yaml"
+        vocabulary = glossary.read_text(encoding="utf-8", errors="ignore") if glossary.is_file() else ""
+        names = [name for name in person_names(person) if name not in examples
+                 and not re.search(rf"(?<![\w-]){re.escape(name)}(?![\w-])", vocabulary, re.I)]
+        findings += name_findings(out, names)
     size = sum(path.stat().st_size for path in out.rglob("*") if path.is_file())
     if init and not findings:
         git_init(out, version_of(out))
@@ -261,8 +342,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--with-dev", action="store_true")
     parser.add_argument("--git-init", action="store_true")
     parser.add_argument("--private", type=Path, nargs="*", default=[])
+    parser.add_argument("--person", type=Path, default=ROOT,
+                        help="the folder whose Job App Docs and out/applications name her employers and contacts "
+                             "(default: this folder); none of them may appear in the package")
     args = parser.parse_args(argv)
-    result = build(args.out, ref=args.ref, with_dev=args.with_dev, init=args.git_init, private=args.private)
+    result = build(args.out, ref=args.ref, with_dev=args.with_dev, init=args.git_init, private=args.private,
+                   person=args.person)
     print(f"{result['kind']} package from {result['ref'][:7]}: {result['files']} files, "
           f"{result['bytes'] / 1024 / 1024:.1f} MB in {args.out}")
     for reason, count in result["left_out"].items():

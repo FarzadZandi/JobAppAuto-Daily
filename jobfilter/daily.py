@@ -28,7 +28,8 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
-from typing import Any, Callable
+from datetime import date
+from typing import Any, Callable, Mapping
 
 LIMITS = {"start": 90.0, "prepare": 3600.0, "letter": 900.0, "fill": 150.0, "send": 120.0, "run": 4 * 3600.0}
 POLL = 2.0
@@ -343,6 +344,66 @@ def employers_today(folder: Path) -> set[str]:
     return found
 
 
+SITE_SEARCHES_PER_RUN = 5
+SITE_DAYS = 30
+
+
+def _site_cache(folder: Path) -> Path:
+    return Path(folder) / "out" / "career_pages.json"
+
+
+def site_search_for(folder: Path, package: Path, employer: object) -> str:
+    """The employer's homepage to search for this job (stored in the package by apply-routes), or "" when there is
+    none or this employer was searched in the last SITE_DAYS days without a result."""
+    try:
+        manifest = json.loads((Path(package) / "application.json").read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        return ""
+    homepage = str(manifest.get("employer_homepage") or "")
+    if not homepage.startswith("http") or "arbeitsagentur.de" in homepage:
+        return ""
+    try:
+        cache = json.loads(_site_cache(folder).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        cache = {}
+    known = cache.get(employer_key(employer)) or {}
+    if known and known.get("result") == "not found":
+        try:
+            age = (date.today() - date.fromisoformat(str(known.get("at")))).days
+        except ValueError:
+            age = SITE_DAYS
+        if age < SITE_DAYS:
+            return ""
+    manifest["site_search"] = homepage
+    (Path(package) / "application.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+    return homepage
+
+
+def site_search_done(folder: Path, package: Path | None, employer: object, result: Mapping[str, Any]) -> None:
+    """Keep what the search found per employer (form URL or "not found"), and the job's own link in its package."""
+    found = str(result.get("found_url") or "")
+    found = found if found.startswith("http") and "arbeitsagentur.de" not in found else ""
+    path = _site_cache(folder)
+    try:
+        cache = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        cache = {}
+    cache[employer_key(employer)] = {"result": found or "not found", "at": date.today().isoformat(),
+                                     "stopped_at": str(result.get("stopped_at") or "")}
+    path.write_text(json.dumps(cache, ensure_ascii=False, indent=1), encoding="utf-8")
+    if package is None:
+        return
+    manifest_path = Path(package) / "application.json"
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        return
+    manifest.pop("site_search", None)
+    if found:
+        manifest["external_url"], manifest["external_source"] = found, "the job on the employer's site (Claude in Chrome)"
+    manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
 def runs_of(folder: Path, day: str | None = None) -> list[Path]:
     day = day or time.strftime("%Y%m%d")
     return sorted(_daily_dir(folder).glob(f"run_{day}-*.json"))
@@ -636,6 +697,7 @@ class Run:
         since = time.strftime("%Y-%m-%dT%H:%M:%S")
         sitenotes.backfill(self.folder)
         forms = []
+        site_searches, searching = 0, {}
         for application_id in ids:
             info = self.one(application_id)
             if info.get("route") == "email":
@@ -651,6 +713,17 @@ class Run:
             except DailyError as error:
                 extras.setdefault(application_id, {})["form_result"] = {"stopped_at": "error", "why": str(error)[:200]}
                 continue
+            folder = _package_dirs(self.folder).get(application_id)
+            if (data.get("link_kind") == "job board" and "arbeitsagentur.de" in str(data.get("url") or "")
+                    and folder is not None and site_searches < SITE_SEARCHES_PER_RUN and mode == "fill"):
+                homepage = site_search_for(self.folder, folder, data.get("employer"))
+                if homepage:
+                    # One Haiku step looks for the job on the employer's own site (HQ 13 Dec night): at most
+                    # SITE_SEARCHES_PER_RUN jobs per run, the result kept per employer for SITE_DAYS days.
+                    site_searches += 1
+                    data = self.client.post("api/form-data", {"id": application_id})
+                    data["find_on_site"] = {"homepage": homepage, "title": data.get("title")}
+                    searching[application_id] = str(data.get("employer") or "")
             if data.get("link_kind") == "job board" and "arbeitsagentur.de" in str(data.get("url") or ""):
                 # No employer link and no e-mail in the package: the contact is behind the Arbeitsagentur CAPTCHA,
                 # so no Claude session is started for it (HQ 2026-12-13, no tokens).
@@ -680,6 +753,8 @@ class Run:
         if noted:
             self.note("site notes: " + ", ".join(noted))
         dirs = _package_dirs(self.folder)
+        for application_id, employer in searching.items():
+            site_search_done(self.folder, dirs.get(application_id), employer, results.get(application_id) or {})
         for application_id, result in results.items():
             folder = dirs.get(application_id)
             if folder is not None:

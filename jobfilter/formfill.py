@@ -30,13 +30,15 @@ PROMPT = ("Lies form_skill.md in deinem Arbeitsordner und führe es genau aus, f
 TOOLS = "Read,Write"
 CHROME_TOOLS = "mcp__claude-in-chrome__*"
 STOPS = {"send", "consent", "cookie", "captcha", "login", "account", "question", "permission", "error", "no_form", "timeout",
+         "not_found",
          "unavailable", "limit", "sent"}
 WHY = {"consent": "a consent box is waiting for you",
        "cookie": "the website's cookie banner offers only \"accept all\"; choose yourself", "captcha": "a CAPTCHA", "login": "a login",
        "account": "an account", "question": "a required question has no answer in your files",
        "permission": "Chrome asked for a permission; allow it once", "error": "the form could not be filled",
        "no_form": "no form was found on the page", "timeout": "the form took too long",
-       "unavailable": "Claude in Chrome is not available", "limit": "plan limit reached today"}
+       "unavailable": "Claude in Chrome is not available", "limit": "plan limit reached today",
+       "not_found": "the job was not found on the employer's site; only the Arbeitsagentur page is left (CAPTCHA)"}
 RESULT = re.compile(r"result_([0-9A-Za-z]+)\.json$")
 # The same result as one line of Claude's text after each form: used when its file is missing.
 RESULT_LINE = re.compile(r"RESULT[_ ]([0-9A-Za-z]+)\s*:?\s*(\{.*\})")
@@ -274,7 +276,8 @@ def fill_all(forms: Sequence[Mapping[str, Any]], config, *, mode: str = "fill", 
         listed = []
         for item in forms:
             entry = {key: item.get(key) for key in ("id", "title", "employer", "url", "link_kind", "person",
-                                                    "letter_text", "letter_held")}
+                                                    "letter_text", "letter_held", "find_on_site")}
+            entry = {key: value for key, value in entry.items() if value is not None}
             entry["go"] = f"{base_url.rstrip('/')}/go/{item.get('id')}" if base_url else str(item.get("url") or "")
             entry["mode"] = mode
             listed.append(entry)

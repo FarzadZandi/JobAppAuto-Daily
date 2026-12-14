@@ -853,7 +853,9 @@ def hard_stops(letter: Mapping[str, Any], manifest: Mapping[str, Any]) -> list[s
             problems.append(f"a second greeting stands in paragraph {number}")
     recipient = letter.get("recipient") or {}
     employer = str(manifest.get("employer") or "")
-    if employer and not (_words(employer) & _words(str(recipient.get("company") or ""))):
+    company = str(recipient.get("company") or "")
+    same_name = " ".join(employer.casefold().split()) in " ".join(company.casefold().split())   # "AB SE": short words
+    if employer and not (_words(employer) & _words(company)) and not same_name:
         problems.append(f"the recipient is not the employer of the ad ({employer})")
     if letter_words(letter) > MAX_WORDS:
         problems.append(f"the letter has {letter_words(letter)} words and runs onto a second page (at most {MAX_WORDS})")
@@ -1498,7 +1500,7 @@ def repair_pass(folder: Path, config, manifest: Mapping[str, Any], run: Path, re
         letter = outputs["letter"]
         fixes = normalise(letter) + repair(letter, manifest)
         if hard_stops(letter, manifest):
-            # The pass may not move the address block away from the first version's (a short company name such as "AB SE").
+            # The pass may not move the address block away from the first version's (HQ's real run: a company "AB SE").
             try:
                 letter["recipient"] = json.loads(first["letter.json"]).get("recipient") or letter.get("recipient")
             except ValueError:

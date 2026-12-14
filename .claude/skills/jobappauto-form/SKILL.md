@@ -21,9 +21,16 @@ For each form:
 2. A button that opens the form ("Jetzt bewerben", "Bewerben", "Apply"): click it once. `link_kind` "job board":
    look for the employer's own link ("Zur Bewerbung", "Externe Seite", "Website des Arbeitgebers") and follow it;
    a CAPTCHA there means stop (captcha).
+   `find_on_site` (only on some forms): `go` leads to the employer's homepage, not to the job. Find its career page
+   ("Karriere", "Jobs", "Stellenangebote", "Offene Stellen") and look there for `find_on_site.title` (the same job,
+   the same or a very similar title). Use at most 6 page loads for the search. Found: open the job, write its
+   address into `found_url` and go on with step 2. Not found: stop, `stopped_at` "not_found", `found_url` "". A
+   login, an account or a CAPTCHA on the way: stop as in step 8.
 3. Fill every text field, choice and date you can from `person` (name, address, e-mail, phone, start date, salary
-   only if given, languages, notice period, driving licence, relocation, travel, work permit). A required question
-   her data does not answer: leave it empty and list it. Never invent a value.
+   only if given, languages, notice period, driving licence, relocation, travel, work permit). "Wie sind Sie auf
+   uns aufmerksam geworden?", "So wurde ich auf die Stelle aufmerksam", "Wie haben Sie von uns erfahren?": use
+   `person.source` (in a list: the closest option, such as "Jobbörse", "Agentur für Arbeit", "Online-Stellenbörse"
+   or "Website"). A required question her data does not answer: leave it empty and list it. Never invent a value.
 4. A message box ("Nachricht", "Anschreiben", "E-Mail-Text", "Motivation"): put `letter_text` in; replace the
    site's own sample text, never text she typed. Empty `letter_text`: leave it.
 5. File fields: do not touch them. On every page that has one, wait until the box says "jobfilter uploads: done"
@@ -47,7 +54,8 @@ For each form:
 After each form write `result_<id>.json` in your working folder (with its full path, in your working folder), and
 also print the same JSON as one line of text: `RESULT <id> {...}`. Then go on with the next form.
 ```json
-{"stopped_at": "send|consent|cookie|captcha|login|account|question|permission|error|no_form",
+{"stopped_at": "send|consent|cookie|captcha|login|account|question|permission|error|no_form|not_found",
+ "found_url": "only with find_on_site: the job's address on the employer's site, else \"\"",
  "why": "one line", "url": "the page where you stopped", "steps": 1,
  "fields_filled": 9, "fields_open": ["label of each required field left empty"],
  "upload_wait": "done|timeout|none", "uploads_seen": ["Lebenslauf: Lebenslauf_....pdf"],

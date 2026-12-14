@@ -29,7 +29,7 @@ JOB_PAGE = re.compile(r"/(?:job|jobs|stelle|stellen|stellenangebot|position|vaca
 _ANY_ADDRESS = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 _APPLY_WORDS = re.compile(r"bewerb|unterlagen|lebenslauf|anschreiben|apply|application|cv\b|e-?mail an|per (?:e-?)?mail",
                           re.I)
-# A contact block of the ad ("Kara Häußermann | Recruiting | kara@beispiel.de", "Ihr Ansprechpartner"): its address
+# A contact block of the ad ("Erika Beispiel | Recruiting | kara@beispiel.de", "Ihr Ansprechpartner"): its address
 # takes applications too when the ad names no other.
 _CONTACT_WORDS = re.compile(r"ansprechpart|kontakt|recruit|personal|human resources|\bhr\b|talent|fragen|melde dich|"
                             r"meld dich|wende dich|wenden sie sich|ihr weg zu uns|interesse", re.I)
@@ -256,3 +256,25 @@ def summary(rows: Iterable[Mapping[str, Any]]) -> dict[str, int]:
     rows = [row for row in rows if row.get("before") == "aa"]
     return {"captcha_before": len(rows), "now_form": sum(row["after"] == "form" for row in rows),
             "now_email": sum(row["after"] == "email" for row in rows), "stay": sum(row["after"] == "aa" for row in rows)}
+
+
+BOARDS = {"arbeitsagentur.de": "Bundesagentur für Arbeit (Jobbörse)", "yourfirm.de": "yourfirm.de",
+          "stellenanzeigen.de": "stellenanzeigen.de", "stepstone.de": "StepStone", "indeed.com": "Indeed",
+          "indeed.de": "Indeed", "linkedin.com": "LinkedIn", "xing.com": "XING", "empfehlungsbund.de": "Empfehlungsbund",
+          "jobexport.de": "jobexport.de", "finest-jobs.com": "finest-jobs.com", "meinestadt.de": "meinestadt.de",
+          "kimeta.de": "kimeta.de", "jobware.de": "Jobware", "monster.de": "Monster"}
+
+
+def ad_source(manifest: Mapping[str, Any]) -> str:
+    """Where she found the job, for "Wie sind Sie auf uns aufmerksam geworden?" (HQ 13 Dec night, 4a): the partner
+    board that carries the form, else the board of the ad, else the employer's own career page."""
+    def board(url: object) -> str:
+        host = urlsplit(str(url or "")).netloc.lower().removeprefix("www.")
+        return next((name for domain, name in BOARDS.items() if host == domain or host.endswith("." + domain)), "")
+    external = str(manifest.get("external_url") or "")
+    if board(external):
+        return board(external)
+    for key in ("url", "manual_original_url", "application_url"):
+        if board(manifest.get(key)):
+            return board(manifest.get(key))
+    return "Karriereseite des Unternehmens"
