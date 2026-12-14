@@ -18,6 +18,8 @@ from urllib.parse import quote
 
 import yaml
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
 try:
     sys.stdout.reconfigure(encoding="utf-8")  # type: ignore[attr-defined]
 except (AttributeError, ValueError):
@@ -84,7 +86,7 @@ def radius(value: object) -> int:
     return next((step for step in RADII if km <= step), RADII[-1]) if km else 0
 
 
-def urls(intake: dict, families: dict[str, list[str]], *, per_family: int = 3) -> list[tuple[str, str]]:
+def urls(intake: dict, families: dict[str, list[str]], *, per_family: int = 8) -> list[tuple[str, str]]:
     """(family, URL) for every family, main title and kind of position."""
     region = intake.get("region") or {}
     town = str((region.get("cities") or [""])[0] or "").strip()
@@ -101,17 +103,23 @@ def urls(intake: dict, families: dict[str, list[str]], *, per_family: int = 3) -
                 kinds[key].append(hours)
     found: list[tuple[str, str]] = []
     seen: set[str] = set()
+    from jobfilter.searchlist import TOWN_RADIUS, towns_near, variants, where_is
+    point = where_is(town) if town else None
+    places = [(town, km)] + [(name, TOWN_RADIUS) for name in (towns_near(point, km or 50, own=town) if point else [])]
     for family, titles in families.items():
-        terms = list(dict.fromkeys(search_term(title) for title in titles if search_term(title)))[:per_family]
+        # Every title of the family and its common variants (HQ 14 Dec), at her town and the larger towns.
+        terms = list(dict.fromkeys(item for title in titles if search_term(title)
+                                   for item in variants(search_term(title))))[:per_family]
         for term in terms:
+          for place, place_km in places:
             for (offer, word), hours in kinds.items():
                 named = any(item in term.casefold() for item in NAMED.get(word, (word.casefold(),)))
                 what = f"{word} {term}".strip() if word and not named else term
                 query = [f"angebotsart={offer}", f"was={quote(what)}"]
-                if town:
-                    query.append(f"wo={quote(town)}")
-                    if km:
-                        query.append(f"umkreis={km}")
+                if place:
+                    query.append(f"wo={quote(place)}")
+                    if place_km:
+                        query.append(f"umkreis={place_km}")
                 if hours:
                     query.append("arbeitszeit=" + ";".join(sorted(hours, key=["vz", "tz"].index)))
                 url = f"{SEARCH}?{'&'.join(query)}"
@@ -152,6 +160,11 @@ def main(argv: list[str] | None = None) -> int:
         lines += [url for code, url in found if code == family]
     args.out.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
     print(f"Wrote {len(found)} search(es) for {len(families)} CV version(s) to {args.out}")
+    from jobfilter.searchlist import MIN_PER_FAMILY
+    for family in families:
+        count = sum(1 for code, _ in found if code == family)
+        if count < MIN_PER_FAMILY:
+            print(f"WARNING: {family} has {count} search(es), fewer than {MIN_PER_FAMILY}: add titles")
     for family, url in found:
         print(f"  {family}: {url}")
     return 0

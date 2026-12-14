@@ -295,6 +295,17 @@ def _running(folder: Path) -> Path:
     return _daily_dir(folder) / "running.json"
 
 
+def run_going(folder: Path) -> bool:
+    """A daily run of this folder is going (its process is alive and within the run's time limit)."""
+    from .osutil import process_alive
+    try:
+        held = json.loads(_running(folder).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    started = float(held.get("at") or 0)
+    return bool(held) and process_alive(int(held.get("pid") or 0)) and time.time() - started < LIMITS["run"] + 600
+
+
 def hold_run(folder: Path) -> str:
     """"" and the run is ours; else why not: a run that is still going is never started twice."""
     from .osutil import process_alive
@@ -648,12 +659,23 @@ class Run:
             if not done:
                 self.note(f"letter {application_id}: not ready within {int(self.limits['letter'])} s")
 
-    def check(self, ids: list[str], config, packages: dict[str, dict], extras: dict[str, dict]) -> list[str]:
-        """The cheap check (Claude Haiku, one request per job): the jobs that pass, in the order given."""
+    def check(self, ids: list[str], config, packages: dict[str, dict], extras: dict[str, dict],
+              need: int | None = None, floor: int = 0) -> list[str]:
+        """The cheap check (Claude Haiku, one request per job): the jobs that pass, in the order given. With ``need``
+        (HQ 14 Dec, tokens) the check stops once that many passing jobs reach the run's minimum chance: a job this
+        run cannot prepare is not checked; it waits unlisted and competes again next run."""
         from . import fitcheck
         dirs = _package_dirs(self.folder)
         passed = []
-        for application_id in ids:
+        enough = 0
+        for position, application_id in enumerate(ids):
+            if need is not None and enough >= need:
+                left = [key for key in ids[position:] if not (packages.get(key) or {}).get("manual")]
+                for key in left:
+                    extras.setdefault(key, {})["unlisted"] = True
+                if left:
+                    self.note(f"{len(left)} job(s) not checked: this run has enough good jobs; they wait for the next run")
+                    break
             info = packages.get(application_id) or {}
             folder = dirs.get(application_id)
             if folder is None:
@@ -687,6 +709,13 @@ class Run:
                 except Exception as error:  # noqa: BLE001
                     self.note(f"rating {application_id}: {str(error)[:160]}")
             passed.append(application_id)
+            if need is not None:
+                try:
+                    score = self.one(application_id).get("chance")
+                except DailyError:
+                    score = None
+                if not isinstance(score, (int, float)) or score >= floor:
+                    enough += 1
         return passed
 
     def forms(self, ids: list[str], config, extras: dict[str, dict], mode: str = "fill") -> dict[str, dict]:
@@ -748,13 +777,16 @@ class Run:
             forms.append(data)
         if not forms:
             return {}
+        # The career-page searches come last (HQ 14 Dec): a search stopped at its cap ends no other form.
+        forms = [item for item in forms if not item.get("find_on_site")] + [item for item in forms if item.get("find_on_site")]
         results = formfill.fill_all(forms, config, mode=mode, base_url=self.client.url)
         noted = sitenotes.record(self.folder, results, {str(item.get("id")): str(item.get("url") or "") for item in forms})
         if noted:
             self.note("site notes: " + ", ".join(noted))
         dirs = _package_dirs(self.folder)
         for application_id, employer in searching.items():
-            site_search_done(self.folder, dirs.get(application_id), employer, results.get(application_id) or {})
+            if not (results.get(application_id) or {}).get("not_searched"):
+                site_search_done(self.folder, dirs.get(application_id), employer, results.get(application_id) or {})
         for application_id, result in results.items():
             folder = dirs.get(application_id)
             if folder is not None:
@@ -778,6 +810,11 @@ class Run:
             if not info.get("letter") or (info.get("review") or {}).get("letter_hold"):
                 continue                       # no letter or open marks: it goes to FOR HER as it is
             self.fill(application_id, extras, connected)
+
+
+def everyone_so_far(ids: list[str], queue: list[str]) -> list[str]:
+    """Every job of the run, for its token count so far (the order does not matter)."""
+    return list(dict.fromkeys([*ids, *queue]))
 
 
 def usage(folder: Path, ids: list[str], since: str = "") -> dict[str, int]:
@@ -945,6 +982,12 @@ def headline(summary: dict[str, Any]) -> list[str]:
                      f"{auto} were prepared completely, the rest wait under \u201eNext\u201c.")
     elif summary.get("time"):
         lines.append("No new job today.")
+    budget = summary.get("budget") or {}
+    if budget:
+        lines.append(f"Token budget reached ({int(budget.get('used') or 0):,} of {int(budget.get('budget') or 0):,}): "
+                     "no new job was prepared after that; the good jobs left wait for the next run.")
+    if emails_line(summary):
+        lines.append(emails_line(summary).capitalize() + " (they are listed first under FOR HER; the app never sends e-mail).")
     return lines
 
 
@@ -1067,6 +1110,7 @@ def signed_out(folder: Path, why: str, since: str) -> dict[str, Any]:
 def _run(folder: Path, client: Client, jobs: int, config=None, **kwargs) -> dict[str, Any]:
     daily = Run(folder, client, **kwargs)
     daily.search, daily.search_minutes, daily.fresh = {}, 0.0, set()
+    daily.budget = {}
     since = time.strftime("%Y-%m-%dT%H:%M:%S")
     claude_forms = config is not None and str(getattr(config, "form_filler", "extension")) == "claude"
     auto_count = int(getattr(config, "daily_auto", jobs)) if config is not None else jobs
@@ -1087,7 +1131,27 @@ def _run(folder: Path, client: Client, jobs: int, config=None, **kwargs) -> dict
     except DailyError as error:
         daily.note(f"status: {error}")
         packages = {}
-    good = daily.check(ids, config, packages, extras) if config is not None else list(ids)
+    floor = int(getattr(config, "daily_min_chance", 0) or 0) if config is not None else 0
+    if config is not None:
+        # Check the likeliest jobs first and only as many as this run can prepare (HQ 14 Dec): her own jobs, then the
+        # best chance before the check; one job per employer a day, so a second one of an employer is not checked.
+        def before(key: str) -> tuple:
+            info = packages.get(key) or {}
+            score = info.get("chance")
+            return (0 if info.get("manual") else 1, -(score if isinstance(score, (int, float)) else 0))
+        taken, ordered = employers_today(folder), []
+        for key in sorted(ids, key=before):
+            name = employer_key((packages.get(key) or {}).get("employer"))
+            if name and name in taken and not (packages.get(key) or {}).get("manual"):
+                extras[key] = {"next": "another job at this employer goes first today; this one waits for tomorrow"}
+                continue
+            if name:
+                taken.add(name)
+            ordered.append(key)
+        reserve = max(2, auto_count // 4)   # a writer knock-out gives its place to the next good job
+        good = daily.check(ordered, config, packages, extras, need=auto_count + reserve, floor=floor)
+    else:
+        good = list(ids)
     try:
         packages = daily.status(ids)["packages"] if ids else {}
     except DailyError as error:
@@ -1147,7 +1211,16 @@ def _run(folder: Path, client: Client, jobs: int, config=None, **kwargs) -> dict
         # or no good job is left. All letters first, best first (they share the writer's cache).
         queue = list(order)
         tried: list[str] = []
+        budget = int(getattr(config, "daily_token_budget", 0) or 0)
         while queue and len(written) < auto_count and not stopped:
+            if budget:
+                spent = usage(folder, everyone_so_far(ids, queue), since)
+                used = spent["letters"] + spent["checks"] + spent["forms"]
+                if used >= budget:
+                    # HQ 14 Dec: the run stops preparing new jobs at the budget; the good jobs left wait.
+                    daily.note(f"token budget reached ({used:,} of {budget:,}): no new job is prepared in this run")
+                    daily.budget = {"used": used, "budget": budget}
+                    break
             application_id = queue.pop(0)
             tried.append(application_id)
             for mark in ("next", "unlisted"):
@@ -1210,7 +1283,7 @@ def _run(folder: Path, client: Client, jobs: int, config=None, **kwargs) -> dict
     summary = {"time": since, "jobs": ids, **lists,
                "quality": quality_summary(records), "reading": reading, "tokens": usage(folder, everyone, since),
                "search": {**daily.search, "run_minutes": daily.search_minutes}, "good": len(order),
-               "auto": len(auto), "estimate": estimate, "log": daily.log,
+               "auto": len(auto), "estimate": estimate, "log": daily.log, "budget": daily.budget,
                "seconds": round(daily.clock() - daily.started, 1)}
     save(folder, summary)
     return summary
@@ -1323,6 +1396,12 @@ def answer(folder: Path, client: Client, words: list[str], config=None, **kwargs
     return summary
 
 
+def emails_line(summary: dict[str, Any]) -> str:
+    """"5 e-mails ready: open and send" for the phone message, or ""."""
+    count = sum(1 for item in summary.get("for_her") or [] if str(item.get("why") or "").startswith("e-mail ready"))
+    return f"{count} e-mail{'s' if count != 1 else ''} ready: open and send" if count else ""
+
+
 def brief(summary: dict[str, Any]) -> dict[str, Any]:
     """What the skill needs for the phone question: short lines only (least tokens)."""
     def line(item):
@@ -1332,6 +1411,8 @@ def brief(summary: dict[str, Any]) -> dict[str, Any]:
             "ask": [line(item) for item in summary.get("ready") or []],
             "sent": [line(item) for item in summary.get("sent") or []],
             "for_her": len(summary.get("for_her") or []), "failed": len(summary.get("failed") or []),
+            # E-mail drafts are named in the message, never asked as yes/no: the app never sends e-mail (HQ 14 Dec).
+            "emails": emails_line(summary),
             "next": len(summary.get("next") or []), "not_today": len(summary.get("not_today") or []),
             "counts": headline(summary),
             "browser_help": [line(item) for item in summary.get("for_her") or [] if item.get("browser_help")],

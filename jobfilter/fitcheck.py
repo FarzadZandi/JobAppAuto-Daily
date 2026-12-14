@@ -158,8 +158,49 @@ def rule_skip(config, title: str, employer: str, ad: str, family: str, cv: Mappi
     return rule(config, title, employer, ad, family, stations)
 
 
+FIT_AD_CHARS = 2500   # HQ 14 Dec: the check gets the ad's tasks and requirements only (it got up to 6,000 characters)
+
+
+def fit_ad(ad: str, limit: int = FIT_AD_CHARS) -> str:
+    """The tasks and requirements of the ad, at most ``limit`` characters; an ad without those headings is cut."""
+    from .requirements import sections
+    try:
+        found, mode = sections(ad)
+    except Exception:  # noqa: BLE001 - the plain text is the fallback
+        found, mode = {}, "flat"
+    parts = [f"{head}:\n" + "\n".join(f"- {item}" for item in found[name])
+             for name, head in (("tasks", "Aufgaben"), ("must", "Anforderungen"), ("nice", "Wünschenswert"))
+             if found.get(name)]
+    if mode != "sections" or not (found.get("tasks") or found.get("must")):
+        return str(ad or "")[:limit]
+    return "\n\n".join(parts)[:limit]
+
+
+def distance_rule(config, location: str) -> str:
+    """A job farther than her searches reach (her town and radius, the larger towns with 25 km each), unless it is
+    remote and she works remote; "" when it is near or the place is unknown."""
+    try:
+        from .geography import enrich_location
+        from .mysearch import read_urls, _urls_path
+        from .searchlist import TOWN_RADIUS, distance, towns_near, where_is
+        urls = read_urls(_urls_path(config))
+        town, radius = urls.get("city") or str(getattr(config, "home_city", "") or ""), int(urls.get("radius") or 0)
+        home = where_is(town)
+        if not home or not radius or not location:
+            return ""
+        reach = max([radius] + [distance(home, where_is(name)) + TOWN_RADIUS for name in towns_near(home, radius, own=town)])
+        km = enrich_location(str(location), home).distance_from_home_km
+    except Exception:  # noqa: BLE001 - no rule without the place list
+        return ""
+    if km is None or km <= reach + 10:
+        return ""
+    if str(getattr(config, "remote", "") or "") == "yes" or urls.get("remote"):
+        return ""
+    return f"{int(km)} km from {town}, farther than your searches reach ({int(reach)} km)"
+
+
 def prompt(ad: str, title: str, employer: str, summary: str) -> str:
-    return (f"Stelle: {title} bei {employer}\n\nAnzeige:\n{ad[:6000]}\n\nBewerberin (nur diese Angaben zählen):\n{summary}\n\n"
+    return (f"Stelle: {title} bei {employer}\n\nAnzeige (Aufgaben und Anforderungen):\n{fit_ad(ad)}\n\nBewerberin (nur diese Angaben zählen):\n{summary}\n\n"
             "Aufgabe: fit = true, wenn ihre Stationen und Kenntnisse zur Stelle passen; false, wenn die Stelle ein "
             "anderes Fachgebiet ist (z. B. eine technische Produktlinie, Banken), deutlich höhere Erfahrung verlangt "
             "(Senior, Experte, Leitung) oder nichts von ihrem Werdegang trifft. knockout: nur wenn die Anzeige etwas "
@@ -208,7 +249,7 @@ def check(folder: Path, config, *, runner: Callable[..., Any] | None = None, ask
     # verdict is kept while the ad, the job and her profile summary (her files and the settings it names) stay the same.
     key = verdict_key(text, title, employer, summary)
     reason = rule_skip(config, title, employer, text, str(manifest.get("primary_cv_family") or ""), cv) \
-        or knockout_rule(config, text)
+        or knockout_rule(config, text) or distance_rule(config, str(manifest.get("location") or ""))
     earlier = _json_file(folder / "fit_check.json")
     same = earlier.get("key") == key or (not earlier.get("key") and earlier.get("settings") == settings)
     if reason:

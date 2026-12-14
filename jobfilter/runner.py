@@ -201,6 +201,10 @@ def _close(search: _Search) -> None:
         total = getattr(search.adapter, "last_total_results", None)
         if total is not None:
             search.board_stats.advertised_total = total
+        note = getattr(search.adapter, "last_note", "")
+        if note:
+            LOGGER.warning("Source %s: %s", search.url, note)
+            print(f"Career page {search.url.split(':', 1)[-1][:100]}: {note}", flush=True)
 
 
 def _close_searches(searches: list[_Search]) -> None:

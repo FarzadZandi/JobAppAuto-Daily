@@ -144,6 +144,10 @@ class Config:
     writer_model: str = "sonnet"
     writer_effort: str = "medium"
     writer_timeout: int = 600
+    # writer_reply (HQ 14 Dec, tokens): the four files come back in the session's one reply, without tools; false =
+    # the Write tool (two requests a session). writer_repair: the short second pass for a fixable failed check.
+    writer_reply: bool = True
+    writer_repair: bool = True
     # daily_jobs (Track B, 2026-12-12): how many new jobs one daily run takes (python -m jobfilter.daily).
     daily_jobs: int = 10
     # The daily plan (Track B, Farzad's decision 2026-12-12): up to daily_prepare jobs that pass the filter and the
@@ -157,8 +161,11 @@ class Config:
     # 0 = only by hand.
     daily_every_hours: int = 5
     daily_max_runs: int = 4
-    daily_read_limit: int = 600
+    daily_read_limit: int = 250   # at most 250 new ads per run, newest first (HQ 14 Dec)
     daily_min_chance: int = 55
+    # daily_token_budget (HQ 14 Dec): the tokens one run may use (letters, checks, forms; cache reads not counted).
+    # When reached, the run prepares no new job and says so in Today.md; 0 = no budget. Set in My search.
+    daily_token_budget: int = 300000
     # Forms (Track B): "claude" = Claude in Chrome through Claude Code (one session per form, form_model);
     # "extension" = the app's own extension. form_permission_mode: Claude Code's permission mode of a form session.
     form_filler: str = "claude"
@@ -216,6 +223,9 @@ class Config:
     field_sales: str = ""                # yes | no
     avoid_fields: list[str] = field(default_factory=list)    # words of a job title or employer to leave out
     skip_employers: list[str] = field(default_factory=list)  # employers to leave out
+    # career_pages (HQ 14 Dec): addresses of employers' own search-results pages, read like the other sources
+    # (no model, robots.txt respected). A line starting with "#" is switched off. Set in My search.
+    career_pages: list[str] = field(default_factory=list)
     min_delay: float = 2.5
     max_delay: float = 6.0
     long_pause_every: int = 25
@@ -340,9 +350,13 @@ class Config:
                               ("travel", {"", "none", "some", "any"}), ("field_sales", {"", "yes", "no"})):
             if str(getattr(self, name) or "") not in allowed:
                 raise ValueError(f"{name} must be one of: {', '.join(sorted(item or '(empty)' for item in allowed))}")
-        for name in ("avoid_fields", "skip_employers"):
+        for name in ("avoid_fields", "skip_employers", "career_pages"):
             if not isinstance(getattr(self, name), list):
                 raise ValueError(f"{name} must be a list")
+        for address in self.career_pages:
+            text = str(address or "").strip().lstrip("#").strip()
+            if text and not text.startswith(("https://", "http://")):
+                raise ValueError(f"career_pages: {text[:80]} is not a web address (https://...)")
         if self.extension_mode not in {"full", "uploads"}:
             raise ValueError("extension_mode must be full or uploads")
         if self.form_filler not in {"claude", "extension"}:

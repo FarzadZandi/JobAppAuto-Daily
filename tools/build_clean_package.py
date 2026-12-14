@@ -158,7 +158,8 @@ def private_values(paths: list[Path]) -> list[str]:
 # Words that are part of many company names and would match everywhere on their own.
 GENERIC_NAME_WORDS = frozenset("""gmbh mbh ag se kg kgaa ohg ug co e.v. holding group gruppe deutschland germany europe
 international service services solutions consulting personal personaldienstleistungen technik systems software
-stein raum form gesellschaft unternehmen handel industrie persona technische engineering""".split())
+stein raum form gesellschaft unternehmen handel industrie persona technische engineering deutsche
+hochschule universität universitaet university fachhochschule akademie institut""".split())
 
 
 def person_names(folder: Path) -> list[str]:
@@ -195,21 +196,73 @@ def person_names(folder: Path) -> list[str]:
     for entry in (facts.get("entries") or []) if isinstance(facts, dict) else []:
         if str(entry.get("station") or "").strip():
             names.add(str(entry["station"]).strip())
+    def add_person(value) -> None:
+        contact = re.sub(r"^(?:Frau|Herr|Herrn|Dr\.|Prof\.)\s+", "", " ".join(str(value or "").split())).strip(" ,;")
+        words = contact.split()
+        if len(words) >= 2 and all(word[:1].isupper() for word in words):
+            names.add(contact)
+            names.add(f"{words[0]} {words[-1]}")            # "Lea Probe" of "Lea Maria Probe"
+            if len(words[-1]) >= 4:
+                names.add(words[-1])                       # the surname alone
+
+    sys.path.insert(0, str(ROOT))
+    try:
+        from jobfilter.letterhead import address as street_of, contact as contact_of
+    except Exception:  # noqa: BLE001 - without the module the ads' streets and contacts are not read
+        street_of = contact_of = None
+    email = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
     for path in sorted((folder / "out" / "applications").glob("*/application.json")):
         try:
             manifest = json.loads(path.read_text(encoding="utf-8-sig"))
         except (OSError, ValueError):
             continue
         add(manifest.get("employer"))
+        for key in ("apply_email",):
+            if email.fullmatch(str(manifest.get(key) or "")):
+                names.add(str(manifest[key]))
+        try:
+            ad = (path.parent / "stellenanzeige.txt").read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            ad = ""
+        names.update(email.findall(ad))
+        if street_of is not None:
+            postal = street_of(ad)
+            if postal:
+                names.add(postal[0])
+            person = contact_of(ad)
+            if person is not None:
+                add_person(person.line() if hasattr(person, "line") else person)
         for letter in path.parent.glob("writer_runs/*/letter.json"):
             try:
                 contact = (json.loads(letter.read_text(encoding="utf-8")).get("recipient") or {}).get("contact")
             except (OSError, ValueError):
                 contact = ""
-            contact = re.sub(r"^(?:Frau|Herr|Dr\.|Prof\.)\s+", "", str(contact or "")).strip()
-            if len(contact.split()) >= 2:
-                names.add(contact)
+            add_person(contact)
+            try:
+                street = (json.loads(letter.read_text(encoding="utf-8")).get("recipient") or {}).get("street")
+            except (OSError, ValueError):
+                street = ""
+            if len(str(street or "").strip()) >= 6:
+                names.add(" ".join(str(street).split()))
     return sorted(names, key=str.casefold)
+
+
+# Product vocabulary that names companies on purpose: tool vendors in the glossary, the staffing agencies of the
+# example settings, the example keyword lists. A name there is no finding.
+VOCABULARY = ("jobfilter/data/glossary.yaml", "config.example.yaml", "templates/*", "templates/*/*")
+_vocabulary_cache: dict[str, str] = {}
+
+
+def in_vocabulary(name: str, root: Path) -> bool:
+    key = str(root)
+    if key not in _vocabulary_cache:
+        texts = []
+        for pattern in VOCABULARY:
+            for path in sorted(Path(root).glob(pattern)):
+                if path.is_file():
+                    texts.append(path.read_text(encoding="utf-8", errors="ignore"))
+        _vocabulary_cache[key] = "\n".join(texts)
+    return re.search(rf"(?<![\w-]){re.escape(name)}(?![\w-])", _vocabulary_cache[key], re.I) is not None
 
 
 def name_findings(out: Path, names: list[str]) -> list[str]:
@@ -321,11 +374,7 @@ def build(out: Path, *, ref: str = "HEAD", with_dev: bool = False, init: bool = 
     examples = example_values(out)
     findings, review = scan(out, [value for value in private_values(private or []) if value not in examples])
     if person is not None:
-        # A tool vendor the glossary names on purpose (product vocabulary) is no finding.
-        glossary = out / "jobfilter" / "data" / "glossary.yaml"
-        vocabulary = glossary.read_text(encoding="utf-8", errors="ignore") if glossary.is_file() else ""
-        names = [name for name in person_names(person) if name not in examples
-                 and not re.search(rf"(?<![\w-]){re.escape(name)}(?![\w-])", vocabulary, re.I)]
+        names = [name for name in person_names(person) if name not in examples and not in_vocabulary(name, out)]
         findings += name_findings(out, names)
     size = sum(path.stat().st_size for path in out.rglob("*") if path.is_file())
     if init and not findings:

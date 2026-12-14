@@ -4,6 +4,7 @@ from urllib.parse import urlsplit
 
 from .arbeitsagentur import ArbeitsagenturAdapter
 from .base import Adapter
+from .careerpage import SCHEME as CAREER_PAGE, CareerPageAdapter
 from .company_ats import CompanyATSAdapter
 from .imported_csv import ImportedCSVAdapter
 
@@ -12,6 +13,8 @@ ADAPTERS: tuple[type[Adapter], ...] = (ArbeitsagenturAdapter,)
 
 
 def adapter_for_url(url: str) -> Adapter:
+    if url.startswith(CAREER_PAGE):
+        return CareerPageAdapter(url)
     parts = urlsplit(url)
     if parts.scheme == "company-ats":
         return CompanyATSAdapter(url)
@@ -28,6 +31,7 @@ def adapter_for_url(url: str) -> Adapter:
 __all__ = [
     "ADAPTERS",
     "ArbeitsagenturAdapter",
+    "CareerPageAdapter",
     "CompanyATSAdapter",
     "ImportedCSVAdapter",
     "adapter_for_url",

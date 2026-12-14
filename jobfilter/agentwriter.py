@@ -439,14 +439,17 @@ def missing_flags(executable: str, runner: Callable[..., Any] = subprocess.run) 
     return [flag for flag in FLAGS if not re.search(rf"(?<![\w-]){re.escape(flag)}(?![\w-])", text)]
 
 
-def command(executable: str, fixed: Path | None = None, *, model: str = "sonnet", effort: str = "medium") -> list[str]:
+def command(executable: str, fixed: Path | None = None, *, model: str = "sonnet", effort: str = "medium",
+            reply: bool = False) -> list[str]:
     """The session runs in the job's working folder (writer_runs/run_<time>): only Read, Glob, Grep and Write; it
     writes only there; it reads only there and in the fixed folder (--restricted confines the file tools to the
     working directories and removes the tools that run code or fetch the web); no MCP servers, skills, settings
     files or saved session; anything else is denied without a prompt (--permission-mode dontAsk,
     --permission-prompts none). Thinking stays on (no --thinking flag)."""
     extra = ["--add-dir", str(Path(fixed).resolve().parent)] if fixed else []
-    return [executable, "-p", "--model", model, "--effort", effort, "--tools", TOOLS, "--allowedTools", *allowed(),
+    # reply: no tool at all (--tools ""); the four files come back in the answer's text (HQ 14 Dec, one request).
+    tools = ["--tools", ""] if reply else ["--tools", TOOLS, "--allowedTools", *allowed()]
+    return [executable, "-p", "--model", model, "--effort", effort, *tools,
             "--permission-mode", "dontAsk", "--permission-prompts", "none", "--restricted", *extra,
             "--strict-mcp-config", "--disable-slash-commands", "--no-session-persistence", "--output-format", "json"]
 
@@ -519,6 +522,15 @@ class _WorkLock:
 CACHED_PROMPT = ("Deine Anweisungen, ihre Fakten und Lebenslaufdaten stehen oben in deinen Anweisungen (fixed.md). "
                  "Diese Stelle (job.md) steht unten. Lies keine Datei. Schreibe die vier Dateien in einem Schritt in "
                  "deinen Arbeitsordner und antworte zum Schluss mit einer Zeile.\n\n# job.md\n\n")
+# HQ 14 Dec (tokens): the four files come back in the one reply, with no tools. With Write calls every session made a
+# second request that re-read the whole context and stored the first answer again (about 20,000 cache reads and 6,000
+# new tokens per session); one reply is one request.
+REPLY_PROMPT = ("Deine Anweisungen, ihre Fakten und Lebenslaufdaten stehen oben in deinen Anweisungen (fixed.md). "
+                "Diese Stelle (job.md) steht unten. Du hast keine Werkzeuge: gib die vier Dateien in deiner einen Antwort "
+                "aus, jede als Zeile \"=== <name> ===\" und darunter ihr JSON (letter.json, cv_changes.json, "
+                "keywords.json, notes.json), sonst nichts. Bei einem Abbruch antworte nur mit \"stopped: <Grund>\"."
+                "\n\n# job.md\n\n")
+REPLY_OPTION = "reply"   # remembered in refused_options.json when this Claude Code cannot answer without tools
 WORK_PROMPT = ("Lies zuerst fixed.md in deinem Arbeitsordner ganz (Anweisungen, ihre Fakten und Lebenslaufdaten), dann "
                "job.md (diese Stelle). Befolge die Anweisungen genau. Lies keine andere Datei. Schreibe die vier Dateien "
                "in einem Schritt in deinen Arbeitsordner und antworte zum Schluss mit einer Zeile.")
@@ -554,7 +566,7 @@ def log_session(config, folder: Path, record: Mapping[str, Any], *, attempt: int
 
 def run_session(folder: Path, config, runner: Callable[..., Any] = subprocess.run, executable: str = "",
                 run: Path | None = None, attempt: int = 1, extra: str = "",
-                record_name: str = "run.json") -> dict[str, Any]:
+                record_name: str = "run.json", answer_json: bool = False) -> dict[str, Any]:
     """One Claude Code session in the shared working folder; its four files are then copied into the job's run
     folder ``run``. Returns {seconds, usage, ...}."""
     from .claude_writer import NO_WINDOW, TERMINAL, _plan_env
@@ -566,13 +578,14 @@ def run_session(folder: Path, config, runner: Callable[..., Any] = subprocess.ru
         fixed = None
     work = workdir(config)
     work.mkdir(parents=True, exist_ok=True)
-    argv = command(executable, None, model=str(getattr(config, "writer_model", "sonnet")),
-                   effort=str(getattr(config, "writer_effort", "medium")))
     have = help_text(executable, runner)
     offered = {flag: bool(re.search(rf"(?<![\w-]){re.escape(flag)}(?![\w-])", have)) for flag in CACHE_FLAGS}
     refused = _refused_options(work)
     sent = [flag for flag in CACHE_FLAGS if flag not in refused]
     cached = "--append-system-prompt-file" in sent
+    reply = bool(cached and (answer_json or getattr(config, "writer_reply", True)) and REPLY_OPTION not in refused)
+    argv = command(executable, None, model=str(getattr(config, "writer_model", "sonnet")),
+                   effort=str(getattr(config, "writer_effort", "medium")), reply=reply)
     if cached:
         argv += ["--append-system-prompt-file", str(work / "fixed.md")]
     if "--exclude-dynamic-system-prompt-sections" in sent:
@@ -593,8 +606,14 @@ def run_session(folder: Path, config, runner: Callable[..., Any] = subprocess.ru
             write_text(work / "fixed.md", fixed_text)
         job_text = _read(out / "job.md")
         write_text(work / "job.md", job_text)
-        prompt_text = (CACHED_PROMPT + job_text if cached else WORK_PROMPT) + extra
-        record.update({"cached_prompt": cached, "prompt_head": prompt_text[:300],
+        head = REPLY_PROMPT if reply and not answer_json else CACHED_PROMPT
+        if answer_json and cached:
+            # The repair pass (HQ 14 Dec, measured): job.md is not read from the cache in a longer message, so it is
+            # not sent again; the request carries the findings in the ad's words and the parts to change.
+            prompt_text = REPAIR_HEAD + extra
+        else:
+            prompt_text = (head + job_text if cached else WORK_PROMPT) + extra
+        record.update({"cached_prompt": cached, "reply": reply, "prompt_head": prompt_text[:300],
                        "fixed_sha": hashlib.sha256(fixed_text.encode("utf-8")).hexdigest()[:12]})
         started = time.perf_counter()
         try:
@@ -624,6 +643,23 @@ def run_session(folder: Path, config, runner: Callable[..., Any] = subprocess.ru
     if not isinstance(answer, dict):
         answer = {"is_error": True, "result": raw}
     result = str(answer.get("result") or "")
+    if answer_json:
+        # The repair pass: the changed parts as one JSON object in the answer (merged by merge_repair).
+        record["answer_text"] = result
+    elif reply and not answer.get("is_error") and not getattr(done, "returncode", 0):
+        found = files_from_reply(result)
+        for name, text in found.items():
+            write_text(out / name, text)
+        record["reply_files"] = sorted(found)
+        if found:
+            result = "written"
+        elif not result.strip().casefold().startswith("stopped"):
+            # This Claude Code gave no files without tools: once more with the Write tool, and from then on.
+            _refuse(work, REPLY_OPTION)
+            record.update({"seconds": seconds, "usage": answer.get("usage") or {}, "turns": answer.get("num_turns"),
+                           "result": result[:300]})
+            log_session(config, folder, record, attempt=attempt, ok=False, error="no files in the reply")
+            return run_session(folder, config, runner, executable, out, attempt, extra, record_name)
     record.update({"seconds": seconds, "usage": answer.get("usage") or {}, "cost_usd": answer.get("total_cost_usd"),
                    "turns": answer.get("num_turns"), "result": result[:300]})
     write_json(out / record_name, record)
@@ -645,6 +681,24 @@ def run_session(folder: Path, config, runner: Callable[..., Any] = subprocess.ru
 
 
 # ------------------------------------------------------------------------------------------------------ the outputs
+
+
+_REPLY_HEAD = re.compile(r"^\s*(?:#+\s*)?={2,}\s*`?(letter|cv_changes|keywords|notes)\.json`?\s*={2,}\s*$", re.M)
+
+
+def files_from_reply(text: str) -> dict[str, str]:
+    """The four files of an answer without tools: "=== letter.json ===" and its JSON, each (a ```json fence is
+    allowed). A block that is not JSON is left out; letter.json missing means no files."""
+    parts = _REPLY_HEAD.split(str(text or ""))
+    found: dict[str, str] = {}
+    for name, body in zip(parts[1::2], parts[2::2]):
+        body = re.sub(r"^\s*```(?:json)?\s*|\s*```\s*$", "", body.strip())
+        try:
+            value = json.loads(body)
+        except ValueError:
+            continue
+        found[f"{name}.json"] = json.dumps(value, ensure_ascii=False, indent=1)
+    return found if "letter.json" in found else {}
 
 
 def read_outputs(out: Path) -> dict[str, Any]:
@@ -1052,9 +1106,27 @@ def _apply_traced(changes: Mapping[str, Any], selection: dict, cv_data: Mapping[
         text, cited = " ".join(str(new_profile.get("text") or "").split()), new_profile.get("from")
     else:   # the older form: a text alone is checked against all her lines
         text, cited = " ".join(str(new_profile or "").split()), list(her.lines)
-    if text and text != " ".join(str(selection.get("profile") or "").split()) and traced("profile", text, cited):
-        selection["profile"] = text
-        applied.append({"kind": "profile", "where": "profile", "text": text})
+    if text and text != " ".join(str(selection.get("profile") or "").split()):
+        if not cvtrace.check(text, cited, her):
+            traced("profile", text, cited)
+            selection["profile"] = text
+            applied.append({"kind": "profile", "where": "profile", "text": text})
+        else:
+            # One sentence that does not trace no longer costs the whole profile (HQ 14 Dec: a job kept her standard
+            # profile because one sentence claimed an equivalence): the sentences that trace stay, in their order.
+            parts = sentences(text)
+            kept = [part for part in parts if not cvtrace.check(part, cited, her)]
+            dropped = [part for part in parts if part not in kept]
+            if kept and len(" ".join(kept).split()) >= 12:
+                joined = " ".join(kept)
+                trace.append({"where": "profile", "text": joined, "from": [str(item) for item in cited or []],
+                              "ok": True, "why": [], "dropped": dropped})
+                selection["profile"] = joined
+                applied.append({"kind": "profile", "where": "profile", "text": joined})
+                for part in dropped:
+                    skipped.append(f"profile: left out one sentence ({'; '.join(cvtrace.check(part, cited, her))}): {part}")
+            else:
+                traced("profile", text, cited)
     for station_id, items in dict(changes.get("stations") or {}).items():
         item = stations.get(str(station_id))
         if not item or not isinstance(items, list):
@@ -1413,10 +1485,13 @@ def write(folder: Path, config, manifest: Mapping[str, Any], *, note: str = "",
         *({"kind": "decide", "where": "letter", "sentence": _anchor(letter, problem), "reason": "Bitte pr\u00fcfen: " + problem}
           for problem in problems),
         *({"kind": "info", "where": "letter", "sentence": "", "reason": "Vom Programm korrigiert: " + fix}
-          for fix in fixes if "\u2014" not in fix)]}
+          for fix in fixes if "\u2014" not in fix),
+        *equivalence_notes(letter)]}
     save_letter_json(run, letter)
     name = build_letter(folder, config, letter, manifest)
     cv = apply_cv(folder, config, outputs.get("cv_changes") or {}, manifest, run)
+    outputs["notes"] = {**(outputs.get("notes") or {}),
+                        "notes": [*((outputs.get("notes") or {}).get("notes") or []), *cv_decide_notes(cv)]}
     review = make_review(run, outputs, fixes, record, cv)
     # Only now is this run the current one: until here the last good letter and its review stay in force.
     write_json(run / DONE, {"time": time.strftime("%Y-%m-%dT%H:%M:%S"), "cover_letter": name, "cv": cv.get("cv_file")})
@@ -1444,12 +1519,16 @@ def write(folder: Path, config, manifest: Mapping[str, Any], *, note: str = "",
 REPAIRABLE = ("letter_length", "letter_employer", "keywords_letter", "keywords_cv", "letter_greeting", "letter_facts",
               "missing_not_claimed", "letter_tie", "letter_intro", "letter_form")
 REPAIR_PROMPT = (
-    "\n\n# Korrektur deiner ersten Fassung\n\nDeine erste Fassung (letter.json und cv_changes.json) steht unten. "
-    "Diese Prüfungen sind nicht erfüllt:\n{items}\n\nÄndere nur, was diese Prüfungen nennen, nach denselben Regeln wie "
+    "\n\n# Korrektur deiner ersten Fassung\n\nDiese Prüfungen deiner ersten Fassung sind nicht erfüllt:\n{items}\n\n"
+    "Unten stehen nur die Teile, die sie betreffen. Ändere nur, was diese Prüfungen nennen, nach denselben Regeln wie "
     "vorher: keine neuen Fakten; was sie nicht hat, nur als das, was sie lernen oder übernehmen möchte; Empfänger und "
-    "Betreff bleiben, wie sie sind, außer eine Prüfung nennt sie. Schreibe nur die "
-    "Dateien neu, die sich ändern (vollständig, im selben Format), und antworte mit einer Zeile.\n\n"
-    "## letter.json\n\n{letter}\n\n## cv_changes.json\n\n{cv}\n")
+    "Betreff bleiben. Du hast keine Werkzeuge: antworte nur mit einem JSON-Objekt mit den geänderten Teilen in derselben "
+    "Form, z. B. {{\"letter\": {{\"paragraphs\": [...]}}, \"cv_changes\": {{\"skills\": [...]}}}}.\n\n{parts}\n")
+REPAIR_HEAD = ("Deine Anweisungen, ihre Fakten und Lebenslaufdaten stehen oben in deinen Anweisungen (fixed.md). "
+               "Du hast für diese Stelle eine erste Fassung geschrieben; die Befunde unten nennen die Worte der Anzeige.")
+# Which part of the first version each check needs (HQ 14 Dec: only the failing paragraph or CV block is sent).
+REPAIR_PARTS = {"letter_greeting": ("letter", "greeting"), "letter_intro": ("letter", "paragraphs[0]"),
+                "keywords_cv": ("cv_changes", "profile skills"), "letter_facts": ("letter", "greeting paragraphs")}
 RULES = {"letter_length": "Der Brief hat 170 bis 230 Wörter.",
          "letter_employer": "Ein Satz sagt, warum dieser Arbeitgeber, mit den Worten der Anzeige über das Unternehmen.",
          "keywords_letter": "Die genannten Anforderungen, die sie erfüllt, stehen im Brief, in den Worten der Anzeige.",
@@ -1477,12 +1556,19 @@ def repair_pass(folder: Path, config, manifest: Mapping[str, Any], run: Path, re
     Writes <run>/repair.json (before, after, tokens) and returns it; the first version stays when the pass fails."""
     from . import quality
     before = quality.build(folder, config)
-    failed = {name: check for name, check in (before.get("checks") or {}).items()
-              if name in REPAIRABLE and check.get("ok") is False}
-    result: dict[str, Any] = {"needed": bool(failed), "checks": sorted(failed),
+    checks = before.get("checks") or {}
+    failed = {name: check for name, check in checks.items() if name in REPAIRABLE and check.get("ok") is False}
+    passed = sum(1 for check in checks.values() if check.get("ok") is True)
+    judged = sum(1 for check in checks.values() if check.get("ok") in (True, False))
+    # HQ 14 Dec: no pass when the first version passes all but one check, or when nothing a rewrite can fix failed
+    # (attachments; a requirement she does not have is never counted by the keyword checks).
+    skip = "" if failed else "nothing a rewrite can fix failed"
+    if failed and judged and passed >= judged - 1:
+        skip = f"the first version passes {passed} of {judged}"
+    result: dict[str, Any] = {"needed": bool(failed) and not skip, "checks": sorted(failed), "skipped": skip,
                               "before": {"score": before.get("score"), "line": before.get("line"),
                                          "failed": {name: check.get("detail") for name, check in failed.items()}}}
-    if not failed:
+    if skip:
         write_json(run / "repair.json", result)
         return result
     items = "\n".join(f"- {RULES.get(name, name)} Befund: {'; '.join(map(str, check.get('detail') or []))}"
@@ -1492,10 +1578,18 @@ def repair_pass(folder: Path, config, manifest: Mapping[str, Any], run: Path, re
     keep.mkdir(exist_ok=True)
     for name, text in first.items():
         write_text(keep / name, text)
-    extra = REPAIR_PROMPT.format(items=items, letter=first["letter.json"], cv=first["cv_changes.json"] or "{}")
+    parts = repair_parts(failed, first)
+    if {"letter_employer", "letter_tie", "keywords_letter", "letter_facts"} & set(failed):
+        try:   # the ad's own words, short (the job's full text is no longer sent with the pass)
+            from .requirements import compact_ad
+            parts += "\n\n## Anzeige (gekürzt)\n\n" + compact_ad(ad_text(folder)[0], 1500)
+        except Exception:  # noqa: BLE001 - the findings alone still name the ad's words
+            pass
+    extra = REPAIR_PROMPT.format(items=items, parts=parts)
     try:
         second = run_session(folder, config, runner, executable, run, attempt=3, extra=extra,
-                             record_name="repair_run.json")
+                             record_name="repair_run.json", answer_json=True)
+        merge_repair(run, first, second.get("answer_text") or "")
         outputs = read_outputs(run)
         letter = outputs["letter"]
         fixes = normalise(letter) + repair(letter, manifest)
@@ -1517,6 +1611,8 @@ def repair_pass(folder: Path, config, manifest: Mapping[str, Any], run: Path, re
     save_letter_json(run, letter)
     build_letter(folder, config, letter, manifest)
     cv = apply_cv(folder, config, outputs.get("cv_changes") or {}, manifest, run)
+    outputs["notes"] = {**(outputs.get("notes") or {}),
+                        "notes": [*((outputs.get("notes") or {}).get("notes") or []), *cv_decide_notes(cv)]}
     make_review(run, outputs, fixes, record, cv)
     after = quality.build(folder, config)
     result.update({"tokens": _tokens_of(second), "cache_reads": int((second.get("usage") or {}).get("cache_read_input_tokens") or 0),
@@ -1527,6 +1623,84 @@ def repair_pass(folder: Path, config, manifest: Mapping[str, Any], run: Path, re
     write_json(run / "repair.json", result)
     quality.build(folder, config)   # quality.json now carries the pass too
     return result
+
+
+def repair_parts(failed: Mapping[str, Any], first: Mapping[str, str]) -> str:
+    """Only the parts of the first version that the failed checks need: the greeting, the first paragraph, the
+    paragraphs, or the CV profile and skills (HQ 14 Dec)."""
+    try:
+        letter = json.loads(first.get("letter.json") or "{}")
+    except ValueError:
+        letter = {}
+    try:
+        cv = json.loads(first.get("cv_changes.json") or "{}")
+    except ValueError:
+        cv = {}
+    wanted: dict[str, dict[str, Any]] = {}
+    for name in failed:
+        where, keys = REPAIR_PARTS.get(name, ("letter", "paragraphs"))
+        source = letter if where == "letter" else cv
+        for key in keys.split():
+            if key == "paragraphs[0]":
+                if "paragraphs" in wanted.get("letter", {}):
+                    continue
+                paragraphs = list(source.get("paragraphs") or [])
+                wanted.setdefault("letter", {})["paragraphs[0]"] = paragraphs[:1]
+            elif key in source:
+                wanted.setdefault(where, {})[key] = source[key]
+                if key == "paragraphs":
+                    wanted["letter"].pop("paragraphs[0]", None)
+    return "\n\n".join(f"## {where}\n\n{json.dumps(parts, ensure_ascii=False, indent=1)}" for where, parts in wanted.items())
+
+
+def merge_repair(run: Path, first: Mapping[str, str], answer: str) -> list[str]:
+    """The changed parts of the repair answer put into the first version's files; returns the files changed.
+    Raises WriterProblem when the answer is no JSON object."""
+    text = re.sub(r"^\s*```(?:json)?\s*|\s*```\s*$", "", str(answer or "").strip())
+    start, end = text.find("{"), text.rfind("}")
+    try:
+        changes = json.loads(text[start:end + 1]) if start >= 0 else None
+    except ValueError:
+        changes = None
+    if not isinstance(changes, dict):
+        raise WriterProblem("failed", "the repair answer was no JSON object")
+    changed = []
+    for where, name in (("letter", "letter.json"), ("cv_changes", "cv_changes.json")):
+        parts = changes.get(where)
+        if not isinstance(parts, dict) or not parts:
+            continue
+        try:
+            data = json.loads(first.get(name) or "{}")
+        except ValueError:
+            data = {}
+        for key, value in parts.items():
+            if key == "paragraphs[0]":
+                paragraphs = list(data.get("paragraphs") or [])
+                new = value if isinstance(value, list) else [value]
+                data["paragraphs"] = [*new[:1], *paragraphs[1:]] if new else paragraphs
+            elif key not in {"recipient", "subject"}:
+                data[key] = value
+        write_text(run / name, json.dumps(data, ensure_ascii=False, indent=1))
+        changed.append(name)
+    return changed
+
+
+def cv_decide_notes(cv: Mapping[str, Any]) -> list[dict[str, str]]:
+    """A CV sentence left out because it declared an equivalence: hers to decide, shown in the review."""
+    return [{"kind": "decide", "where": "cv", "sentence": line.split("): ", 1)[-1],
+             "reason": "Bitte entscheiden: Dieser Satz für Ihr Profil setzt Ihre Qualifikation einer anderen gleich; "
+                       "er steht nicht im Lebenslauf. Aufnehmen?"}
+            for line in cv.get("skipped") or [] if "equivalence" in str(line)]
+
+
+def equivalence_notes(letter: Mapping[str, Any]) -> list[dict[str, str]]:
+    """A letter sentence that declares one qualification the same as another is hers to decide (HQ 14 Dec)."""
+    from .cvtrace import EQUIVALENCE
+    return [{"kind": "decide", "where": "letter", "sentence": sentence,
+             "reason": "Bitte entscheiden: Dieser Satz setzt Ihre Qualifikation einer anderen gleich; Ihre Unterlagen "
+                       "sagen das nicht. Behalten oder entfernen?"}
+            for paragraph in letter.get("paragraphs") or [] for sentence in sentences(str(paragraph))
+            if EQUIVALENCE.search(sentence)]
 
 
 def save_pasted_ad(folder: Path, text: str) -> None:

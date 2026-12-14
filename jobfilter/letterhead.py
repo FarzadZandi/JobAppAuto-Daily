@@ -64,7 +64,7 @@ def address(ad: str) -> tuple[str, str] | None:
         return None
     street = " ".join(match.group(1).split())
     words = street.split(" ")
-    # A word before a one-word street ("Personalmanagement Musterstraße 6") is the line before it, not the street; it
+    # A word before a one-word street ("Vertriebsbüro Lindenstraße 6") is the line before it, not the street; it
     # belongs only to a two-word street ("Heilbronner Straße 4", "Am Markt 1"; HQ's run of 14 Dec).
     if len(words) >= 3 and not re.fullmatch(r"(?i)(?:stra(?:ß|ss)e|str\.|weg|platz|allee|ring|gasse|markt|damm|ufer|"
                                             r"steig|pfad|chaussee|berg|hof|park|tor|graben|kai)", words[1]):

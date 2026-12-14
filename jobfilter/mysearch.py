@@ -82,7 +82,9 @@ def read_urls(path: Path) -> dict[str, Any]:
             remote = True          # a home-office search, Germany-wide: the same title again
             continue
         entry = versions.setdefault(current or "B00", {"on": False, "titles": []})
-        entry["titles"].append(query.get("was", ""))
+        if query.get("was", "") not in entry["titles"]:
+            entry["titles"].append(query.get("was", ""))   # one title, searched at her town and the larger towns
+        entry["searches"] = int(entry.get("searches") or 0) + 1
         entry["on"] = entry["on"] or not off
         city = city or query.get("wo", "")
         radius = radius or int(query.get("umkreis", "0") or 0)
@@ -102,13 +104,21 @@ def write_urls(path: Path, versions: Mapping[str, Mapping[str, Any]], city: str,
     base = dict(parse_qsl(parts.query))
     kept = [line for line in lines if "arbeitsagentur.de/jobsuche/suche" not in line and not FAMILY.match(line.strip())]
     out = kept[:]
+    from .searchlist import TOWN_RADIUS, towns_near, where_is
+    town = city or base.get("wo", "")
+    km = int(radius or base.get("umkreis", 50))
+    point = where_is(town)
+    # Her town with her radius and the larger towns within reach with 25 km each (HQ 14 Dec: 54 searches found
+    # 458 ads where 9 found none new).
+    places = [(town, km)] + [(name, TOWN_RADIUS) for name in (towns_near(point, km, own=town) if point else [])]
     for code, version in versions.items():
         out.append(f"# {code}")
         for title in [str(item).strip() for item in version.get("titles") or [] if str(item).strip()]:
-            query = {**base, "was": title, "wo": city or base.get("wo", ""), "umkreis": str(int(radius or base.get("umkreis", 50)))}
+          for place, place_radius in places:
+            query = {**base, "was": title, "wo": place, "umkreis": str(int(place_radius))}
             address = urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(query, quote_via=quote), ""))
             out.append(address if version.get("on", True) else OFF + address)
-            if remote:
+          if remote:
                 home = {key: value for key, value in base.items() if key not in {"wo", "umkreis", "arbeitszeit"}}
                 home.update({"was": title, "arbeitszeit": "ho"})
                 address = urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(home, quote_via=quote), ""))
@@ -168,9 +178,11 @@ def current(config) -> dict[str, Any]:
               for family in (keywords.get("cv_families") or {}).values() if isinstance(family, Mapping)}
     versions = [{"code": code, "label": labels.get(code, code), **value} for code, value in urls["versions"].items()]
     return {
-        "versions": versions, "city": urls["city"] or str(getattr(config, "home_city", "") or ""),
+        "versions": versions, "searches": sum(int(version.get("searches") or 0) for version in versions), "city": urls["city"] or str(getattr(config, "home_city", "") or ""),
         "radius": urls["radius"] or 50,
         **{key: getattr(config, key, None) for key in CONFIG_KEYS},
+        "daily_token_budget": getattr(config, "daily_token_budget", 300000),
+        "career_pages": list(getattr(config, "career_pages", None) or []),
         **{key: str(profile.get(key) or "") for key in PROFILE_KEYS},
         "options": {"travel": ["", "none", "some", "any"], "remote": ["", "yes", "no"], "field_sales": ["", "yes", "no"],
                     "staffing_agencies": ["yes", "no"], "seniority": list(LEVELS), "language": list(LANGUAGE_LEVELS),
@@ -229,12 +241,18 @@ def save(config, config_path: Path, values: Mapping[str, Any]) -> dict[str, Any]
                          ("field_sales", {"", "yes", "no"}), ("staffing_agencies", {"yes", "no"}), ("seniority", set(LEVELS))):
         if key in values and choice(key, allowed) is not None:
             changes[key] = choice(key, allowed)
-    for key in ("staffing_agency_cap", "daily_prepare", "daily_auto", "daily_every_hours", "daily_min_chance"):
+    for key in ("staffing_agency_cap", "daily_prepare", "daily_auto", "daily_every_hours", "daily_min_chance",
+                "daily_token_budget"):
         if key in values and str(values[key]).strip() != "":
             changes[key] = int(values[key])
     for key in ("avoid_fields", "skip_employers"):
         if key in values:
             changes[key] = _words(values[key])
+    if "career_pages" in values:
+        # One address per line, "#" in front switches one off (HQ 14 Dec: employers' own career pages).
+        raw = values["career_pages"]
+        lines = raw if isinstance(raw, list) else str(raw or "").splitlines()
+        changes["career_pages"] = [" ".join(str(line).split()) for line in lines if str(line).strip()]
     saved_attachments = save_attachments(config, values) if ("attachments_other" in values
                                                               or values.get("attachments_confirm")) else []
     before = config_path.read_text(encoding="utf-8-sig")
@@ -355,8 +373,13 @@ def check_lines(config) -> list[str]:
     profile = _yaml(Path(config.applicant_profile_path))
     agencies = str(getattr(config, "staffing_agencies", "yes") or "yes")
     cap = int(getattr(config, "staffing_agency_cap", 0) or 0)
+    from .searchlist import MIN_PER_FAMILY
+    counts = {code: int(version.get("searches") or 0) for code, version in urls["versions"].items() if version.get("on")}
+    thin = [f"{code} ({count})" for code, count in counts.items() if count < MIN_PER_FAMILY]
     return [
-        "Target jobs: " + ("; ".join(on) or "none") + (f" (switched off: {', '.join(off)})" if off else ""),
+        "Target jobs: " + ("; ".join(on) or "none") + (f" (switched off: {', '.join(off)})" if off else "")
+        + f"; {sum(counts.values())} searches (" + ", ".join(f"{code} {count}" for code, count in counts.items()) + ")"
+        + (f". WARNING: fewer than {MIN_PER_FAMILY} searches for {', '.join(thin)}; add titles in My search" if thin else ""),
         f"Region: {urls['city'] or getattr(config, 'home_city', '') or 'not set'}, radius {urls['radius'] or 'not set'} km",
         f"Remote: {getattr(config, 'remote', '') or 'not set'}; travel: {getattr(config, 'travel', '') or 'from your profile'}; "
         f"field sales: {getattr(config, 'field_sales', '') or 'from your setup'}",
@@ -366,7 +389,10 @@ def check_lines(config) -> list[str]:
         f"Salary expectation: {profile.get('salary') or 'not given'}",
         f"Runs: every {getattr(config, 'daily_every_hours', '?')} hours, at most {getattr(config, 'daily_max_runs', 4)} a day; "
         f"each {getattr(config, 'daily_prepare', '?')} prepared, {getattr(config, 'daily_auto', '?')} automatic; "
-        f"minimum chance {getattr(config, 'daily_min_chance', '?')}",
-        "Fields to avoid: " + (", ".join(getattr(config, "avoid_fields", None) or []) or "none"),
+        f"minimum chance {getattr(config, 'daily_min_chance', '?')}; token budget "
+        f"{int(getattr(config, 'daily_token_budget', 0) or 0):,} a run",
+        "Fields to avoid: " + (", ".join(getattr(config, "avoid_fields", None) or []) or "none")
+        + "".join(f"; employer career pages: {count}" for count in [sum(
+            1 for page in getattr(config, "career_pages", None) or [] if not str(page).strip().startswith("#"))] if count),
         "Employers to skip: " + (", ".join(getattr(config, "skip_employers", None) or []) or "none"),
     ]

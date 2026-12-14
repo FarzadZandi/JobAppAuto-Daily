@@ -136,6 +136,14 @@ def _numbers(text: str) -> set[str]:
     return {re.sub(r"[.,]", "", value) for value in NUMBER.findall(LEVEL.sub(" ", text))}
 
 
+# A sentence that declares one qualification the same as another ("eine mit einer kaufmännischen Ausbildung
+# vergleichbare Qualifikation"): hers to decide, never a fact of the CV (HQ 14 Dec).
+EQUIVALENCE = re.compile(r"vergleichbar\w*\s+(?:qualifikation|abschluss|ausbildung)|qualifikation\w*\s+vergleichbar|"
+                         r"(?:mit|zu)\s+(?:einer|einem|der|dem)\s+[\w\s-]{0,40}(?:ausbildung|abschluss|studium)\s+vergleichbar|"
+                         r"gleichwertig|entspricht\s+(?:einer|einem)\s+[\w\s-]{0,30}(?:ausbildung|abschluss)|"
+                         r"equivalent\s+(?:to|qualification)|comparable\s+qualification", re.I)
+
+
 def check(text: str, cited: Iterable[str], known: Sources, *, station: str = "") -> list[str]:
     """Why the statement does not trace to her lines ([] when it does). ``station``: a bullet's station; then only
     that station's lines (and its facts) count, so an activity never moves to another employer."""
@@ -180,6 +188,8 @@ def check(text: str, cited: Iterable[str], known: Sources, *, station: str = "")
     basic = [name for name, _ in found if name in known.basic]
     if basic and not re.search(r"grundkenntnis|grundlagen|basiswissen", statement):
         problems.append("basic knowledge told as experience: " + ", ".join(basic))
+    if EQUIVALENCE.search(text) and not any(EQUIVALENCE.search(line) for _, line in found):
+        problems.append("declares an equivalence her files do not state")
     return problems
 
 

@@ -30,7 +30,7 @@ PROMPT = ("Lies form_skill.md in deinem Arbeitsordner und führe es genau aus, f
 TOOLS = "Read,Write"
 CHROME_TOOLS = "mcp__claude-in-chrome__*"
 STOPS = {"send", "consent", "cookie", "captcha", "login", "account", "question", "permission", "error", "no_form", "timeout",
-         "not_found",
+         "not_found", "found",
          "unavailable", "limit", "sent"}
 WHY = {"consent": "a consent box is waiting for you",
        "cookie": "the website's cookie banner offers only \"accept all\"; choose yourself", "captcha": "a CAPTCHA", "login": "a login",
@@ -221,6 +221,96 @@ def log(config, application_id: str, record: Mapping[str, Any]) -> None:
                   **{key: record[key] for key in ("tools_loaded", "lean", "startup_tokens") if key in record}})
 
 
+# The career-page search (HQ 14 Dec): its own step in the session, at most SEARCH_LOADS page loads and SEARCH_TOKENS
+# new tokens (the session's start-up not counted); the session is stopped when a search goes over either.
+SEARCH_TOKENS = 20000
+SEARCH_LOADS = 6
+FIND = re.compile(r"find_([0-9A-Za-z]+)\.json$")
+
+
+class SearchWatch:
+    """Reads the session's stream-json lines as they come; says why to stop when a career-page search goes over its
+    tokens or page loads. A search runs from the moment its form is the current one until find_<id>.json is written."""
+
+    def __init__(self, ids: Sequence[str], searches: Sequence[str], tokens: int = SEARCH_TOKENS, loads: int = SEARCH_LOADS):
+        self.order, self.searches = list(ids), set(searches)
+        self.current = self.order[0] if self.order else ""
+        self.limit_tokens, self.limit_loads = tokens, loads
+        self.started = False             # requests before the first tool call are the session's start-up
+        self.seen: set[str] = set()
+        self.spent = {key: {"tokens": 0, "loads": 0} for key in self.searches}
+        self.done: set[str] = set()
+        self.stopped = ""
+
+    def feed(self, line: str) -> str:
+        try:
+            event = json.loads(line)
+        except ValueError:
+            return ""
+        if not isinstance(event, dict) or event.get("type") != "assistant":
+            return ""
+        message = event.get("message") or {}
+        blocks = [block for block in message.get("content") or [] if isinstance(block, dict)]
+        tools = [block for block in blocks if block.get("type") == "tool_use"]
+        key = str(message.get("id") or len(self.seen))
+        searching = self.current in self.searches and self.current not in self.done
+        if key not in self.seen:
+            self.seen.add(key)
+            if self.started and searching:
+                self.spent[self.current]["tokens"] += _tokens(message.get("usage") or {})
+        self.started = self.started or bool(tools)
+        for block in tools:
+            name = str(block.get("name") or "")
+            path = str((block.get("input") or {}).get("file_path") or "")
+            if searching and name.endswith("navigate"):
+                self.spent[self.current]["loads"] += 1
+            found = FIND.search(path)
+            if found and found.group(1) == self.current:
+                self.done.add(self.current)
+            found = RESULT.search(path)
+            if found and found.group(1) in self.order:
+                position = self.order.index(found.group(1))
+                self.done.add(found.group(1))
+                self.current = self.order[position + 1] if position + 1 < len(self.order) else found.group(1)
+        spent = self.spent.get(self.current)
+        if spent and self.current not in self.done and (spent["tokens"] > self.limit_tokens or spent["loads"] > self.limit_loads):
+            self.stopped = self.current
+            return (f"career-page search stopped at the cap ({spent['tokens']:,} tokens, {spent['loads']} page loads; "
+                    f"at most {self.limit_tokens:,} and {self.limit_loads})")
+        return ""
+
+
+def watched_run(argv: Sequence[str], *, input: str, cwd: str, env: Mapping[str, str], timeout: float,
+                watch: SearchWatch, creationflags: int = 0, popen: Callable[..., Any] = subprocess.Popen) -> Any:
+    """subprocess.run for the form session, reading its output line by line so a search over its cap stops it."""
+    import threading
+    from types import SimpleNamespace
+    process = popen(list(argv), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                    encoding="utf-8", errors="replace", cwd=cwd, env=dict(env), creationflags=creationflags)
+    errors: list[str] = []
+    reader = threading.Thread(target=lambda: errors.append(process.stderr.read() or ""), daemon=True)
+    reader.start()
+    timer = threading.Timer(timeout, process.kill)
+    timer.start()
+    lines, why = [], ""
+    try:
+        process.stdin.write(input)
+        process.stdin.close()
+        for line in process.stdout:
+            lines.append(line)
+            why = why or watch.feed(line)
+            if why:
+                process.kill()
+                break
+        process.wait()
+    finally:
+        expired = not timer.is_alive() and not why
+        timer.cancel()
+    if expired and process.returncode not in (0, None):
+        raise subprocess.TimeoutExpired(list(argv), timeout, output="".join(lines), stderr="".join(errors))
+    return SimpleNamespace(returncode=process.returncode, stdout="".join(lines), stderr="".join(errors), capped=why)
+
+
 def fill_all(forms: Sequence[Mapping[str, Any]], config, *, mode: str = "fill", base_url: str = "",
              runner: Callable[..., Any] = subprocess.run, executable: str = "", retry: bool = True) -> dict[str, dict[str, Any]]:
     """All forms of a run in one Claude in Chrome session. Returns {id: result}; never raises for a form. A form the
@@ -286,13 +376,23 @@ def fill_all(forms: Sequence[Mapping[str, Any]], config, *, mode: str = "fill", 
         started = time.perf_counter()
         stream, errors, failed, cut = "", "", False, ""
         lean = lean_ok(config)
+        searches = [str(item.get("id")) for item in forms if item.get("find_on_site")]
+        watch = SearchWatch(ids, searches)
         for attempt in (1, 2):
             argv = command(executable, config, lean=lean)
             environment = {**_plan_env(thinking_off=True), **(LEAN_ENV if lean else {})}
+            watch = SearchWatch(ids, searches)
             try:
-                done = runner(argv, input=PROMPT, capture_output=True, text=True, encoding="utf-8",
-                              errors="replace", cwd=str(work), env=environment, timeout=timeout,
-                              creationflags=NO_WINDOW)
+                if searches and runner is subprocess.run:
+                    done = watched_run(argv, input=PROMPT, cwd=str(work), env=environment, timeout=timeout,
+                                       watch=watch, creationflags=NO_WINDOW)
+                else:
+                    done = runner(argv, input=PROMPT, capture_output=True, text=True, encoding="utf-8",
+                                  errors="replace", cwd=str(work), env=environment, timeout=timeout,
+                                  creationflags=NO_WINDOW)
+                    for line in str(getattr(done, "stdout", "") or "").splitlines():   # the same caps, afterwards
+                        if watch.feed(line):
+                            break
                 stream = str(getattr(done, "stdout", "") or "")
                 errors = str(getattr(done, "stderr", "") or "")
                 failed = bool(getattr(done, "returncode", 0))
@@ -332,6 +432,15 @@ def fill_all(forms: Sequence[Mapping[str, Any]], config, *, mode: str = "fill", 
                 stopped = str(result.get("stopped_at") or "error")
                 result["stopped_at"] = stopped if stopped in STOPS else "error"
                 results[application_id] = result
+    if watch.stopped:
+        # The search over its cap: not found; the forms after it (searches too, they come last) wait for the next run.
+        spent = watch.spent.get(watch.stopped) or {}
+        results[watch.stopped] = {"stopped_at": "not_found", "found_url": "", "capped": True,
+                                  "why": f"the job was not found on the employer's site within the cap "
+                                         f"({spent.get('tokens', 0):,} tokens, {spent.get('loads', 0)} page loads)"}
+        for application_id in ids[ids.index(watch.stopped) + 1:]:
+            results.setdefault(application_id, {"stopped_at": "timeout", "not_searched": True,
+                                                 "why": "not reached: the session stopped at a career-page search cap"})
     printed = results_in_text(stream)
     for application_id in ids:
         if application_id not in results and isinstance(printed.get(application_id), dict):

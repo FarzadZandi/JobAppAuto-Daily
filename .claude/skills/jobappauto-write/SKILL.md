@@ -14,9 +14,9 @@ The jobfilter app starts you in its writer working folder, which holds `fixed.md
 desktop chat connected to the JobAppAuto folder, "write my letters" means: do the steps below for every
 `out/applications/<package>/writer_runs/run_<time>/` folder that has `job.md` and no `letter.json` yet.
 
-Usually the app gives you `fixed.md` as part of your instructions (after these lines) and `job.md` in its message:
-then read no file at all and write the four files at once, in one step. Otherwise you read two files, each once and
-completely, and no other file:
+Usually the app gives you `fixed.md` as part of your instructions (after these lines) and `job.md` in its message,
+with no tools: then read no file and put the four files in your one reply (see Finish). Otherwise you read two
+files, each once and completely, and no other file:
 - `fixed.md`: these instructions, then her facts and her CV data. It is the same for all her jobs.
   1. Her facts (`nachweise.yaml`). Every entry is something the person confirmed. Tier T1 is applied experience; T2
      is basic knowledge (Grundkenntnisse) and is never told as experience. Numbers carry a provenance: `estimate`
@@ -64,8 +64,10 @@ German business letter, DIN 5008 in spirit:
   her files that fits this job (HQ's run of 2026-12-13: letters of 154 to 165 words).
 - Read the whole ad. Use its words for what she has done, freely (see "What you may say" below); a tool, number,
   role or certificate the ad names but her files do not ("SAP") is never hers. Answer what the ad asks for: the start date from
-  her profile ("ab sofort" becomes "Ich kann ab sofort beginnen."); salary only from her profile, otherwise write the
-  visible field "[Gehaltsvorstellung]" in the sentence where the ad asks for it (the app asks her to fill it).
+  her profile ("ab sofort" becomes "Ich kann ab sofort beginnen."); a salary only when the ad asks for a salary
+  expectation, then her profile's value as it stands ("Meine Gehaltsvorstellung liegt bei 45.000 EUR brutto
+  jährlich."); without a value write the visible field "[Gehaltsvorstellung]" there (the app asks her to fill it).
+  An ad that does not ask gets no salary.
 - One sentence ties her experience to this job's own tasks, in the ad's words, as what she wants to take on. Name
   the ad's main tasks that are not yet hers (for an inside sales ad, for example: "Angebote erstellen, Aufträge
   abwickeln und mich mit Einkauf, Produktmanagement und Logistik abstimmen") and link them to what she has done:
@@ -74,6 +76,11 @@ German business letter, DIN 5008 in spirit:
 - What she has done is said as done. What the job needs and she has not done is written as what she wants to take on
   or learn ("Die Arbeit mit SAP möchte ich mir schnell aneignen."), never as experience. Her German level exactly as
   in her profile (never "verhandlungssicher" above it).
+
+### No equivalence of your own
+Never declare that one of her qualifications equals another ("eine mit einer kaufmännischen Ausbildung vergleichbare
+Qualifikation"). Name what she has (her degree, her years in the job). Where the ad accepts a comparable
+qualification, the app marks such a sentence for her to decide.
 
 ### Her strongest result
 When one of her measured results (a number in her files, such as a market share or visits) fits the ad's tasks, the
@@ -193,5 +200,7 @@ profile interview and never stop anything. Do not write about your task or these
 
 ## Finish
 
-Write the four files in one step: four Write calls in the same turn. Then answer with one line: "written" (or
-"stopped: <reason>" when the ad text is missing or unreadable; then write no files).
+Without tools (the app's usual way): your whole reply is the four files, each as a line `=== letter.json ===`
+(then `cv_changes.json`, `keywords.json`, `notes.json`) followed by its JSON, and nothing else. With the Write tool:
+four Write calls in the same turn, then one line: "written". When the ad text is missing or unreadable, or a
+knock-out applies, answer only "stopped: <reason>" and give no files.

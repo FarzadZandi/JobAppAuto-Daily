@@ -90,9 +90,11 @@ dialog.wide { max-width:1180px; }
     <div class="row"><label>Each run: prepared <input id="ms-daily_prepare" type="number" min="1" max="50"></label>
       <label>automatic <input id="ms-daily_auto" type="number" min="0" max="50"></label>
       <label>a run every <input id="ms-daily_every_hours" type="number" min="0" max="24"> hours <span class="hint">(at most 4 a day; 0 = by hand)</span></label>
-      <label>Minimum chance <input id="ms-daily_min_chance" type="number" min="0" max="100"></label></div>
+      <label>Minimum chance <input id="ms-daily_min_chance" type="number" min="0" max="100"></label>
+      <label>Token budget per run <input id="ms-daily_token_budget" type="number" min="0" step="10000"></label></div>
     <label>Fields to avoid (one per line)<textarea id="ms-avoid_fields" rows="3"></textarea></label>
     <label>Employers to skip (one per line)<textarea id="ms-skip_employers" rows="3"></textarea></label>
+    <label>Employer career pages (the address of a search-results page on an employer's own site, one per line; # in front switches one off; read like the other searches, no model)<textarea id="ms-career_pages" rows="3" placeholder="https://www.example.com/jobs?q=Vertrieb"></textarea></label>
     <h3>Your attachments</h3>
     <div id="ms-attach-explain" class="hint"></div>
     <div id="ms-attachments"></div>
@@ -1340,7 +1342,7 @@ let msState = null;
 async function loadMySearch() {
   try { msState = await api("/api/my-search"); } catch (e) { return; }
   const s = msState;
-  $("ms-summary").textContent = `${(s.versions || []).filter((v) => v.on).map((v) => v.label).join(" · ") || "No CV version switched on"} · ${s.city || "?"}, ${s.radius} km · `
+  $("ms-summary").textContent = `${(s.versions || []).filter((v) => v.on).map((v) => v.label).join(" · ") || "No CV version switched on"} · ${s.city || "?"}, ${s.radius} km · ${s.searches || 0} searches · `
     + `${s.daily_auto} applications per run, a run every ${s.daily_every_hours} hours · minimum chance ${s.daily_min_chance}`;
   const fill = (id, options, value, words = MS_WORDS) => {
     $(id).replaceChildren(...options.map((option) => el("option", { value: option, textContent: words[option] ?? (option || "not set") })));
@@ -1350,14 +1352,17 @@ async function loadMySearch() {
   fill("ms-field_sales", s.options.field_sales, s.field_sales); fill("ms-staffing_agencies", s.options.staffing_agencies, s.staffing_agencies);
   fill("ms-seniority", s.options.seniority, s.seniority);
   fill("ms-german_level", s.options.language, s.german_level, {}); fill("ms-english_level", s.options.language, s.english_level, {});
-  for (const key of ["city", "radius", "staffing_agency_cap", "salary", "daily_prepare", "daily_auto", "daily_every_hours", "daily_min_chance"]) $("ms-" + key).value = s[key] ?? "";
+  for (const key of ["city", "radius", "staffing_agency_cap", "salary", "daily_prepare", "daily_auto", "daily_every_hours", "daily_min_chance", "daily_token_budget"]) $("ms-" + key).value = s[key] ?? "";
   $("ms-avoid_fields").value = (s.avoid_fields || []).join("\n");
   $("ms-skip_employers").value = (s.skip_employers || []).join("\n");
+  $("ms-career_pages").value = (s.career_pages || []).join("\n");
   if (s.attachments) showAttachments(s.attachments);
   $("ms-versions").replaceChildren(...(s.versions || []).map((v) => {
     const on = el("input", { type: "checkbox", checked: Boolean(v.on) }); on.dataset.code = v.code;
     const titles = el("textarea", { rows: 2, value: (v.titles || []).join("\n") }); titles.dataset.code = v.code;
-    return el("div", { className: "row" }, el("label", {}, on, ` ${v.label} `), el("label", {}, "Target jobs (one per line)", titles));
+    const count = v.searches || 0, thin = v.on && count < 5 ? " (fewer than 5: add titles)" : "";
+    return el("div", { className: "row" }, el("label", {}, on, ` ${v.label} · ${count} searches${thin} `),
+      el("label", {}, "Target jobs (one per line; delete a line to remove a title; each is searched in your town and the larger towns nearby)", titles));
   }));
 }
 function showAttachments(info) {
@@ -1390,7 +1395,7 @@ $("ms-save").onclick = async () => {
     titles: document.querySelector(`#ms-versions textarea[data-code="${v.code}"]`).value })) };
   body.attachments_other = otherAttachments();
   for (const key of ["city", "radius", "remote", "travel", "field_sales", "staffing_agencies", "staffing_agency_cap", "seniority",
-                     "german_level", "english_level", "salary", "daily_prepare", "daily_auto", "daily_every_hours", "daily_min_chance", "avoid_fields", "skip_employers"]) {
+                     "german_level", "english_level", "salary", "daily_prepare", "daily_auto", "daily_every_hours", "daily_min_chance", "daily_token_budget", "avoid_fields", "skip_employers", "career_pages"]) {
     body[key] = $("ms-" + key).value;
   }
   try { const done = await api("/api/my-search", body); $("ms-result").textContent = "Saved. It counts from the next run."; }

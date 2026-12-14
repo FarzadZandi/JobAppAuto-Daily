@@ -23,9 +23,10 @@ For each form:
    a CAPTCHA there means stop (captcha).
    `find_on_site` (only on some forms): `go` leads to the employer's homepage, not to the job. Find its career page
    ("Karriere", "Jobs", "Stellenangebote", "Offene Stellen") and look there for `find_on_site.title` (the same job,
-   the same or a very similar title). Use at most 6 page loads for the search. Found: open the job, write its
-   address into `found_url` and go on with step 2. Not found: stop, `stopped_at` "not_found", `found_url` "". A
-   login, an account or a CAPTCHA on the way: stop as in step 8.
+   the same or a very similar title). The search is a step of its own: at most 6 page loads, read pages as text,
+   fill nothing. It ends by writing `find_<id>.json` (`{"found_url": "..."}`, "" when not found). Found: then open
+   `found_url` and go on with step 2. Not found: stop, `stopped_at` "not_found", `found_url` "". A login, an
+   account or a CAPTCHA on the way: stop as in step 8.
 3. Fill every text field, choice and date you can from `person` (name, address, e-mail, phone, start date, salary
    only if given, languages, notice period, driving licence, relocation, travel, work permit). "Wie sind Sie auf
    uns aufmerksam geworden?", "So wurde ich auf die Stelle aufmerksam", "Wie haben Sie von uns erfahren?": use

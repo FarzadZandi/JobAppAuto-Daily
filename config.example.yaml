@@ -153,7 +153,7 @@ daily_auto: 10
 # "python -m jobfilter.daily auto"), at most daily_max_runs a day; a run still going is never started twice.
 daily_every_hours: 5
 daily_max_runs: 4
-daily_read_limit: 600
+daily_read_limit: 250
 daily_min_chance: 55
 # Forms: Claude in Chrome through Claude Code, Claude Haiku (letters: letter_model sonnet, writer_effort medium).
 form_filler: "claude"
@@ -239,6 +239,11 @@ travel: ""
 field_sales: ""
 avoid_fields: ["Bank", "Sparkasse", "Volksbank", "Raiffeisenbank"]
 skip_employers: []
+# Employers' own career pages (My search): the address of a search-results page, one per entry; "#" in front
+# switches one off. Read like the other searches, without a model; robots.txt respected; only public pages.
+# Example (Finanz Informatik, search "Business Analyst mit KI-Hintergrund"):
+#   career_pages: ["https://www.f-i.de/stellen-finden?KeywordA=Business+Analyst+mit+KI-Hintergrund"]
+career_pages: []
 
 # Polite per-host network pacing.
 min_delay: 2.5

@@ -250,6 +250,14 @@ def _urls(args: argparse.Namespace, config: Config, report: dict | None = None) 
             values.extend(found)
             if report is not None:
                 report.update({"searches": len(found), "skipped": skipped, "groups": _search_groups(searches_file)})
+    if not args.url and not args.urls_file:
+        # Employers' own career pages from My search (HQ 14 Dec); "#" switches one off.
+        from .adapters.careerpage import source_url
+        pages = [source_url(address) for address in getattr(config, "career_pages", None) or []
+                 if str(address or "").strip() and not str(address).strip().startswith("#")]
+        values.extend(pages)
+        if report is not None:
+            report["career_pages"] = len(pages)
     companies_file = args.companies_file or config.companies_path
     if companies:
         values.extend(load_company_sources(companies_file, config.company_ats_location_terms))

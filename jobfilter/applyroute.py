@@ -29,7 +29,7 @@ JOB_PAGE = re.compile(r"/(?:job|jobs|stelle|stellen|stellenangebot|position|vaca
 _ANY_ADDRESS = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 _APPLY_WORDS = re.compile(r"bewerb|unterlagen|lebenslauf|anschreiben|apply|application|cv\b|e-?mail an|per (?:e-?)?mail",
                           re.I)
-# A contact block of the ad ("Erika Beispiel | Recruiting | kara@beispiel.de", "Ihr Ansprechpartner"): its address
+# A contact block of the ad ("Lea Probe | Recruiting | lea.probe@beispiel.de", "Ihr Ansprechpartner"): its address
 # takes applications too when the ad names no other.
 _CONTACT_WORDS = re.compile(r"ansprechpart|kontakt|recruit|personal|human resources|\bhr\b|talent|fragen|melde dich|"
                             r"meld dich|wende dich|wenden sie sich|ihr weg zu uns|interesse", re.I)

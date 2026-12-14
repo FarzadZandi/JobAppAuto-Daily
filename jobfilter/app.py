@@ -3315,6 +3315,14 @@ class App:
         """True once the app window was closed (or went silent) and nothing is running."""
         if self.task.running or not self.last_ping:
             return False
+        try:
+            # HQ 14 Dec (her PC): the app stopped under a daily run once its window had been silent for 15 minutes,
+            # and the run lost its letters' last step and its forms. A run that is going keeps the app open.
+            from .daily import run_going
+            if run_going(Path(self.config_path).resolve().parent):
+                return False
+        except Exception:  # noqa: BLE001 - the window's own rule still applies
+            pass
         if self.bye_at and now - self.bye_at > 8 and self.last_ping <= self.bye_at:
             return True
         return now - self.last_ping > IDLE_SECONDS
