@@ -145,8 +145,14 @@ def classify(row: Mapping[str, Any], line: str, *, title: str = "") -> str:
     def wished(kind: str, clause: str) -> str:
         if kind != "unsupported_claim":
             return kind
-        sentence = next((part for part in sentences if clause.strip() in part), text)
-        return "future_intention" if WISH.search(sentence) and not PAST.search(sentence) else kind
+        # Only a clause the intention verb governs: it stands between "möchte" and "einbringen" and has no past form.
+        # "Ich nutzte SAP im Vertrieb, und diese Erfahrung möchte ich einbringen" claims SAP before the wish begins.
+        part = clause.strip().rstrip(".!? ")
+        sentence = next((item for item in sentences if part in item), text)
+        wish = WISH.search(sentence)
+        start = sentence.find(part)
+        inside = bool(wish) and start >= wish.start() and start + len(part) <= wish.end()
+        return "future_intention" if inside and not PAST.search(sentence) else kind
 
     kinds = [wished(_classify(row, clause, title=title), clause) for clause in clauses]
     kinds = [kind for kind in kinds if kind != "absent"]

@@ -106,7 +106,7 @@
   };
   const FILE_RULES = [
     // A document the package never holds: named before the broad "zeugnis" and "nachweis" words, never filled.
-    ['other_document', /fuehrungszeugnis|polizeilich|certificate of (?:good )?conduct|police (?:clearance|certificate|record)|criminal record|gesundheitszeugnis|gesundheitsausweis|schufa|masernschutz|impfnachweis|impfpass|vaccination/],
+    ['other_document', /fuehrungszeugnis|polizeilich|certificate of (?:good )?conduct|police (?:clearance|certificate|record)|criminal record|gesundheitszeugnis|gesundheitsausweis|gesundheitspass|schufa|bonitaet|impf|masern|immunisierung|immunitaet|vaccin|immuni[sz]ation|infektionsschutz/],
     ['residence', /passport|reisepass|\bvisum\b|\bvisa\b|aufenthaltstitel|aufenthaltserlaubnis|aufenthaltsdokument|residence (?:permit|document)|proof of (?:residence|work authori[sz]ation)|work (?:permit|authori[sz]ation)/],
     ['documents', /application documents|bewerbungsunterlagen/],
     ['photo', /application picture|bewerbungsfoto|application photo|portrait/],

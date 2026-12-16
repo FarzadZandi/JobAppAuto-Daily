@@ -529,8 +529,8 @@ def required_unfilled_uploads(result: Mapping[str, Any]) -> list[Mapping[str, An
 
 # The same words as OTHER_DOCUMENT in extension/rules.js: an upload field for a document her files never hold.
 OTHER_DOCUMENT = re.compile(r"fuehrungszeugnis|polizeilich|certificate of (?:good )?conduct|police (?:clearance|certificate|"
-                            r"record)|criminal record|gesundheitszeugnis|gesundheitsausweis|schufa|masernschutz|"
-                            r"impfnachweis|impfpass|vaccination")
+                            r"record)|criminal record|gesundheitszeugnis|gesundheitsausweis|gesundheitspass|schufa|bonitaet|"
+                            r"impf|masern|immunisierung|immunitaet|vaccin|immuni[sz]ation|infektionsschutz")
 
 
 def misplaced_uploads(result: Mapping[str, Any]) -> list[str]:

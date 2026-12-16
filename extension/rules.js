@@ -272,7 +272,7 @@
     return plan;
   }
 
-  const OTHER_DOCUMENT = /fuehrungszeugnis|polizeilich|certificate of (?:good )?conduct|police (?:clearance|certificate|record)|criminal record|gesundheitszeugnis|gesundheitsausweis|schufa|masernschutz|impfnachweis|impfpass|vaccination/;
+  const OTHER_DOCUMENT = /fuehrungszeugnis|polizeilich|certificate of (?:good )?conduct|police (?:clearance|certificate|record)|criminal record|gesundheitszeugnis|gesundheitsausweis|gesundheitspass|schufa|bonitaet|impf|masern|immunisierung|immunitaet|vaccin|immuni[sz]ation|infektionsschutz/;
   // Which files go into which upload field, within the limits the form states next to the field.
   function planFiles(fields, pkg) {
     // Release 7 blocker (Codex, 16 Dec): a field for a document the package never holds (police certificate, health
