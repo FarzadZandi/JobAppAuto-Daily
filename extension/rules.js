@@ -272,10 +272,17 @@
     return plan;
   }
 
+  const OTHER_DOCUMENT = /fuehrungszeugnis|polizeilich|certificate of (?:good )?conduct|police (?:clearance|certificate|record)|criminal record|gesundheitszeugnis|gesundheitsausweis|schufa|masernschutz|impfnachweis|impfpass|vaccination/;
   // Which files go into which upload field, within the limits the form states next to the field.
   function planFiles(fields, pkg) {
-    const uploads = fields.filter((f) => f.kind === 'file');
+    // Release 7 blocker (Codex, 16 Dec): a field for a document the package never holds (police certificate, health
+    // certificate, Schufa, vaccination proof) gets no file on any path; it stays empty for the person.
+    const otherDocument = (f) => f.key === 'other_document' || OTHER_DOCUMENT.test(norm(f.label));
+    const uploads = fields.filter((f) => f.kind === 'file' && !otherDocument(f));
     const plan = {};
+    for (const f of fields.filter((item) => item.kind === 'file' && otherDocument(item))) {
+      plan[f.uid] = { files: [], left: [], note: 'This field asks for a document that is not among your files; attach it yourself.' };
+    }
     const used = new Set();
     const indexed = Boolean(pkg.attachment_categories);
     const present = indexed ? CATEGORY_ORDER.filter((category) => pkg.attachment_categories[category]) : [];
@@ -829,7 +836,7 @@
 
   const api = {
     observable,
-    matchPackage, pickPackage, assignFiles, documentReport, uploadReport, letterReport, tokens, decide, summary, pageKey, sameFieldLabel, claudeFieldMode,
+    matchPackage, pickPackage, assignFiles, isOtherDocument: (label) => OTHER_DOCUMENT.test(norm(label)), documentReport, uploadReport, letterReport, tokens, decide, summary, pageKey, sameFieldLabel, claudeFieldMode,
     bestFieldForQuestion,
     claudeAvailability, cachedClaudeAvailability,
     looksLikeApplication, isJobBoard,

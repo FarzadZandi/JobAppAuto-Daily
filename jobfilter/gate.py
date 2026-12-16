@@ -73,7 +73,7 @@ def form_problems(folder: Path, *, require_inventory: bool = False) -> list[str]
     """What the filled form still lacks: its send button not reached, required fields or questions open, files not
     uploaded."""
     from . import formquestions
-    from .formfill import attachments_ok, required_unfilled_uploads
+    from .formfill import attachments_ok, misplaced_uploads, required_unfilled_uploads
     result = _json(Path(folder) / "form_result.json")
     if not result:
         return ["no filled form"]
@@ -87,6 +87,9 @@ def form_problems(folder: Path, *, require_inventory: bool = False) -> list[str]
             open_fields.append(label)
     if open_fields:
         problems.append("required fields open: " + ", ".join(open_fields))
+    wrong = misplaced_uploads(result)
+    if wrong:
+        problems.append("a file went into a field that asks for another document: " + "; ".join(wrong[:3]))
     if require_inventory and result.get("upload_inventory") is not True:
         problems.append("the extension did not verify the form's file fields")
     unanswered = [str(item.get("label")) for item in result.get("questions") or []

@@ -527,6 +527,25 @@ def required_unfilled_uploads(result: Mapping[str, Any]) -> list[Mapping[str, An
             and item.get("required") is True and item.get("filled") is not True]
 
 
+# The same words as OTHER_DOCUMENT in extension/rules.js: an upload field for a document her files never hold.
+OTHER_DOCUMENT = re.compile(r"fuehrungszeugnis|polizeilich|certificate of (?:good )?conduct|police (?:clearance|certificate|"
+                            r"record)|criminal record|gesundheitszeugnis|gesundheitsausweis|schufa|masernschutz|"
+                            r"impfnachweis|impfpass|vaccination")
+
+
+def misplaced_uploads(result: Mapping[str, Any]) -> list[str]:
+    """Release 7 blocker (Codex, 16 Dec): upload fields that ask for another document (police certificate, health
+    certificate) and hold one of her files. Such a form is never ready; she removes the file or attaches the right one."""
+    def fold(text: object) -> str:
+        value = str(text or "").lower()
+        for a, b in (("ä", "ae"), ("ö", "oe"), ("ü", "ue"), ("ß", "ss")):
+            value = value.replace(a, b)
+        return value
+    return [f"{item.get('field') or 'upload field'} holds {', '.join(str(name) for name in item.get('files') or [])}"
+            for item in result.get("uploads") or [] if isinstance(item, Mapping) and item.get("files")
+            and (item.get("kind") == "other_document" or OTHER_DOCUMENT.search(fold(item.get("field"))))]
+
+
 def per_file(files: Mapping[str, Any], result: Mapping[str, Any]) -> list[dict[str, Any]]:
     """form_result.json "files" (Farzad, 2026-12-13): per file of this job, the field it went into, or why not.
     ``files`` is the form data's "files" (cv, letter, attachments, documents_combined, left_out)."""

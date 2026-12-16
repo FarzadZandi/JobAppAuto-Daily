@@ -30,7 +30,12 @@ GAP = re.compile(r"\b(nicht vorweisen|bisher nicht|noch nicht|noch keine|keine (
                  r"fehlt mir|fehlen mir|nicht über)\b", re.I)
 LEARN = re.compile(r"\b(lernen|lerne|einarbeiten|einzuarbeiten|vertiefen|aneignen|anzueignen|kennenlernen|aufbauen|"
                    r"weiterentwickeln|erweitern|ausbauen|m(?:ö|oe)chte|w(?:ü|ue)rde gern|bereit|motiviert|"
-                   r"freue mich darauf|Interesse|einbringen|einzubringen)\b", re.I)
+                   r"freue mich darauf|Interesse)\b", re.I)
+# Release 7 blocker (Codex, 16 Dec): "einbringen" alone is no intention ("konnte ich meine SAP-Erfahrung einbringen" is a
+# claim). A wish is a sentence whose own intention verb governs "einbringen", with no past form in it; only then do its
+# later clauses ("..., die Aufbereitung von Daten ... einbringen") count as intention.
+WISH = re.compile(r"\b(?:m(?:ö|oe)chte|w(?:ü|ue)rde\s+(?:ich\s+)?gern\w*|werde|will)\b.*\b(?:einbringen|einzubringen)\b", re.I | re.S)
+PAST = re.compile(r"\b(?:konnte\w*|habe|hat|hatte\w*|durfte\w*|eingebracht|war|wurde\w*)\b", re.I)
 TRANSFER = re.compile(r"\b(übertrag\w*|uebertrag\w*|vergleichbar\w*|ähnlich\w*|aehnlich\w*)\b", re.I)
 REQUIREMENT = re.compile(r"\b(bewerbe|Bewerbung|Stelle|Position|Sie suchen|suchen Sie|Ihre Anforderung\w*|"
                          r"Ihrer Anzeige|Ihre Anzeige|ausgeschrieben\w*|gefordert\w*|verlangt\w*|wünschen Sie)\b")
@@ -135,10 +140,18 @@ def classify(row: Mapping[str, Any], line: str, *, title: str = "") -> str:
         return "absent"
     # Keep a list label with every item, while still splitting later sentences and semicolons.
     clauses = [part for part in CLAUSE.split(BASIC_LABEL.sub(r"\1 ", text)) if part and part.strip()] or [text]
-    kinds = [_classify(row, clause, title=title) for clause in clauses]
+    sentences = [part for part in re.split(r"(?<=[.!?])\s+", text) if part.strip()] or [text]
+
+    def wished(kind: str, clause: str) -> str:
+        if kind != "unsupported_claim":
+            return kind
+        sentence = next((part for part in sentences if clause.strip() in part), text)
+        return "future_intention" if WISH.search(sentence) and not PAST.search(sentence) else kind
+
+    kinds = [wished(_classify(row, clause, title=title), clause) for clause in clauses]
     kinds = [kind for kind in kinds if kind != "absent"]
     if not kinds:
-        kinds = [_classify(row, str(line or ""), title=title)]   # a wording split across two clauses
+        kinds = [wished(_classify(row, str(line or ""), title=title), text)]   # a wording split across two clauses
     return "unsupported_claim" if "unsupported_claim" in kinds else min(kinds, key=CLASSES.index)
 
 
