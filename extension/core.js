@@ -106,9 +106,7 @@
       ? await inPage({ tabId: tab.id, allFrames: true }, () => window.__jfFiller.scan())
       : await inPage({ tabId: tab.id, allFrames: true }, (p, e) => window.__jfFiller.fill(p, e), [data.profile, extra]);
     const fields = options.uploadsOnly ? flatten(results, (r) => r && r.fields) : flatten(results, (r) => r);
-    // Typed attachments (Farzad, 2026-12-13): a general field gets her Unterlagen_gesamt.pdf, not the separate files.
-    const typed = Boolean(pkg.attachment_types && pkg.attachments_combined);
-    const plan = root.JF.assignFiles(fields, options.uploadsOnly && !typed ? { ...pkg, separate_attachments: true } : pkg);
+    const plan = root.JF.assignFiles(fields, options.uploadsOnly ? { ...pkg, uploads_only: true } : pkg);
     const uploadWarnings = [];
     for (const field of fields.filter((f) => f.kind === 'file')) {
       const { files: wanted, left, manual = [], held = false, note = '' } = plan[field.uid] || { files: [], left: [], manual: [] };
@@ -146,11 +144,20 @@
         continue;
       }
       if (!wanted.length) { field.status = 'manual'; if (note) field.value = note; continue; }
-      const payload = [];
-      for (const file of wanted) payload.push(await fileAsBase64(file));
-      // Extended mode: controls.js also drops the files on a drop zone and counts them only when the name shows.
-      const [answer] = await inPage({ tabId: tab.id, frameIds: [field.frameId] }, (id, files, checked) => (checked && window.__jfControls
-        ? window.__jfControls.attach(id, files) : window.__jfFiller.setFiles(id, files)), [field.id, payload, Boolean(data.form && data.form.extended)]);
+      let answer;
+      try {
+        const payload = [];
+        for (const file of wanted) payload.push(await fileAsBase64(file));
+        // Extended mode verifies drop zones as well as native fields.
+        [answer] = await inPage({ tabId: tab.id, frameIds: [field.frameId] }, (id, files, checked) => (checked && window.__jfControls
+          ? window.__jfControls.attach(id, files) : window.__jfFiller.setFiles(id, files)), [field.id, payload, Boolean(data.form && data.form.extended)]);
+        if (!answer) throw new Error('upload field changed');
+      } catch (error) {
+        if (!options.uploadsOnly) throw error;
+        field.status = 'upload_error';
+        field.value = String(error.message || error).slice(0, 160);
+        continue;
+      }
       field.status = answer.result === 'filled' ? (manual.length ? 'manual' : 'attached') : answer.result;
       if (wantsLetter && !['attached', 'unconfirmed', 'manual'].includes(field.status)) {
         uploadWarnings.push(`Cover letter could not be attached to ${String(field.label || 'the upload field').replace(/[\s*]+$/, '')}: `

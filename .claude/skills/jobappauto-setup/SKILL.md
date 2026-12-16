@@ -46,6 +46,10 @@ one file in `guide/`. Do not work from memory and do not invent your own order.
   the part "ATS re-setup". It reads `workspace/ats_resetup.md`.
 - "Skills round" (also offered once when the family CVs exist): `guide/13_maintenance.md`, the part "Skills round":
   every skill is asked once (used in a job or study, basic, or not mine), so the app never asks job by job.
+  It starts with `python3 tools/profile_questions.py market --folder .` ("Skills the market asks for": the terms of
+  the families' ads, kept on the tracker sheet "Marktbegriffe", asked in the same question store as the profile
+  questions). When the person later explains how they had a term, use `tools/profile_questions.py explain`; the
+  families that ask for it are listed in `out/families_to_update.json` for a CV and letter update.
 - "Add stories": `guide/05b_experience_bank.md`. "Another CV version": stage 4 again for that kind of work.
 
 ## Rules that never change (the full list is `guide/00_rules.md`)

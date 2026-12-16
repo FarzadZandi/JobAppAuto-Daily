@@ -80,7 +80,8 @@ DEFAULTS: dict[str, Any] = {
     "closeness": {"review": 0.4, "priority": 0.8, "none": 0.5},
     "weakest": 0.45,             # score <= 100 x (weakest + (1 - weakest) x the weakest of must, experience, language)
     "long_shot": {"years": 5, "title_gap": 2},   # this many years short, or a title this many levels above: Long shot
-    "caps": {"language": 30, "language_one_below": 54, "long_shot": 30, "knockout": 15, "low_confidence": 69,
+    # low_confidence 50 (HQ Monday test, item 5): a job whose must-haves could not be read stays below confident ones.
+    "caps": {"language": 30, "language_one_below": 54, "long_shot": 30, "knockout": 15, "low_confidence": 50,
              "gate": 54, "title_one_above": 54},
     # Filter quality (2026-12-11): a low-confidence job's cap runs from this (far from the person's targets) to
     # caps.low_confidence (a target title or a close relevance score). 40 orders the inside-sales tuning set best

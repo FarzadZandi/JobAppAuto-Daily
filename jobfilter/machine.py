@@ -34,7 +34,7 @@ SUPPORTED = ((3, 11), (3, 14))
 PORT = 8791
 # Import names of the packages in pyproject.toml's dependencies.
 REQUIRED_MODULES = ("requests", "bs4", "lxml", "openpyxl", "yaml", "countrystatecity_countries", "geopy", "pypdf",
-                    "PIL", "docx", "simplemma", "rapidfuzz")
+                    "PIL", "docx", "simplemma", "rapidfuzz", "sklearn")
 AA_URL = "https://rest.arbeitsagentur.de/jobboerse/jobsuche-service/pc/v6/jobs?was=Analyst&size=1"
 AA_KEY = "jobboerse-jobsuche"  # the public key of the Jobsuche website, not a secret
 PAID_KEYS = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX")

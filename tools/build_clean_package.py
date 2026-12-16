@@ -102,7 +102,7 @@ def _rewrite(name: str, data: bytes, with_dev: bool) -> bytes:
         return data
     text = data.decode("utf-8")
     if name == "CLAUDE.md":
-        text = re.sub(r"- If the first message names a \"JobAppAuto\" chat.*?follow them\.\n", "", text, flags=re.S)
+        text = re.sub(r"- If the first message names a \"JobAppAuto\" chat.*?follow them\.\r?\n", "", text, flags=re.S)
     if name == "README.md":
         text = re.sub(r"^\[!\[tests\]\(.*\n\n?", "", text, flags=re.M)  # the CI badge of the development repository
     return text.encode("utf-8")
@@ -162,22 +162,28 @@ stein raum form gesellschaft unternehmen handel industrie persona technische eng
 hochschule universität universitaet university fachhochschule akademie institut""".split())
 
 
-def person_names(folder: Path) -> list[str]:
+def person_names(folder: Path, *, distinctive_only: bool = False) -> list[str]:
     """Her employers, her contacts and every employer and contact person of her applications, read from her own
     folder at build time (never written into the code): a package that names one of them is not clean (HQ, 13 Dec:
     station ids from her employers, a contact person's name and employers of her jobs reached the code twice)."""
     import yaml
+    from simplemma import is_known
+
     folder = Path(folder)
     names: set[str] = set()
 
-    def add(value) -> None:
+    def add_employer(value, *, known_station: bool = False) -> None:
         text = " ".join(str(value or "").split()).strip(" ,;")
         if len(text) >= 4:
             names.add(text)
-        # The distinctive first word of a company name ("Nordwind" of "Nordwind Handel GmbH"), when it is written
-        # with a capital and is no common word.
+        # Keep a multi-word brand without its legal suffix. For a known station also protect
+        # its leading name. A word taken out of an ad's company name is too ambiguous on its own.
+        brand = re.sub(r"(?:\s+(?:gmbh|mbh|ag|se|kg|kgaa|ohg|ug|co\.?|&))+$", "", text, flags=re.I)
+        if len(brand.split()) > 1:
+            names.add(brand)
         first = re.split(r"[\s,/&()]+", text)[0] if text else ""
-        if len(first) >= 5 and first[0].isupper() and first.casefold() not in GENERIC_NAME_WORDS:
+        if (known_station or not distinctive_only) and len(first) >= 5 and first[0].isupper() \
+                and first.casefold() not in GENERIC_NAME_WORDS:
             names.add(first)
 
     def load(path: Path):
@@ -189,7 +195,7 @@ def person_names(folder: Path) -> list[str]:
     docs = folder / "Job App Docs"
     cv = load(docs / "lebenslauf_daten.yaml")
     for station in (cv.get("work") or []) if isinstance(cv, dict) else []:
-        add(station.get("employer"))
+        add_employer(station.get("employer"), known_station=True)
         if str(station.get("id") or "").strip():
             names.add(str(station["id"]).strip())
     facts = load(docs / "nachweise.yaml")
@@ -202,8 +208,8 @@ def person_names(folder: Path) -> list[str]:
         if len(words) >= 2 and all(word[:1].isupper() for word in words):
             names.add(contact)
             names.add(f"{words[0]} {words[-1]}")            # "Lea Probe" of "Lea Maria Probe"
-            if len(words[-1]) >= 4:
-                names.add(words[-1])                       # the surname alone
+            if len(words[-1]) >= 4 and (not distinctive_only or not is_known(words[-1].casefold(), ("de", "en"))):
+                names.add(words[-1])
 
     sys.path.insert(0, str(ROOT))
     try:
@@ -216,7 +222,7 @@ def person_names(folder: Path) -> list[str]:
             manifest = json.loads(path.read_text(encoding="utf-8-sig"))
         except (OSError, ValueError):
             continue
-        add(manifest.get("employer"))
+        add_employer(manifest.get("employer"))
         for key in ("apply_email",):
             if email.fullmatch(str(manifest.get(key) or "")):
                 names.add(str(manifest[key]))
@@ -374,7 +380,7 @@ def build(out: Path, *, ref: str = "HEAD", with_dev: bool = False, init: bool = 
     examples = example_values(out)
     findings, review = scan(out, [value for value in private_values(private or []) if value not in examples])
     if person is not None:
-        names = [name for name in person_names(person) if name not in examples and not in_vocabulary(name, out)]
+        names = [name for name in person_names(person, distinctive_only=True) if name not in examples and not in_vocabulary(name, out)]
         findings += name_findings(out, names)
     size = sum(path.stat().st_size for path in out.rglob("*") if path.is_file())
     if init and not findings:

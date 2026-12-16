@@ -1526,6 +1526,7 @@ class App:
             manifest.pop(key, None)
         self._write_manifest(row, manifest)
         self.cv_pending.discard(application_id)
+        self._check_written_package(folder)
         export_started = time.perf_counter()
         self._top_up_extension(self.current or application_id)
         if self.current == application_id or rewrite == "opened":
@@ -1598,6 +1599,12 @@ class App:
         review = agentwriter.save_edit(folder, self.config, text, self.manifest(row))
         return self._writer_after_change(application_id, row, review.get("cover_letter"))
 
+    def _check_written_package(self, folder: Path) -> None:
+        from .gate import gated_extension
+        if gated_extension(self.config):
+            from .quality import build
+            build(folder, self.config)
+
     def _writer_after_change(self, application_id: str, row: dict[str, object], name: object = None) -> dict[str, object]:
         from . import agentwriter
         folder = Path(str(row["package_dir"]))
@@ -1605,6 +1612,7 @@ class App:
         if name and str(name) != str(manifest.get("cover_letter") or ""):
             manifest["cover_letter"] = str(name)     # the letter got a new name: the earlier file stayed locked
             self._write_manifest(row, manifest)
+        self._check_written_package(folder)
         self._top_up_extension(self.current or application_id)
         left = agentwriter.open_items(folder)
         state = dict(self.letter_states.get(application_id) or {})
@@ -1675,6 +1683,9 @@ class App:
     def daily_open(self, application_id: str) -> dict[str, object]:
         """Open the form so the extension fills it (no tokens), or build the e-mail draft without showing it."""
         row = self._open_row(application_id)
+        from .gate import gated_extension
+        if gated_extension(self.config):
+            self.make_ready(application_id)
         way, address = self.route_of(row)
         if row["submission_status"] == "needs_hook":
             try:
@@ -1700,11 +1711,19 @@ class App:
         for application_id in ids:
             row = rows.get(application_id)
             state = self.form_states.get(application_id, {})
-            if row is None or row["submission_status"] != "opened":
+            if not getattr(self.config, "auto_send", False):
+                refused[application_id] = "approved, send it yourself (auto_send is off)"   # HQ 15 Dec, item 2
+            elif row is None or row["submission_status"] != "opened":
                 refused[application_id] = "the form is not open in the browser"
             elif state.get("state") != "ready" or int(state.get("consent") or 0):
                 refused[application_id] = "the form is not ready (" + (state.get("reason") or "no fill result") + ")"
             else:
+                from .gate import gated_extension, submission_allowed
+                if gated_extension(self.config):
+                    allowed, why = submission_allowed(Path(str(row["package_dir"])), self.config, "send")
+                    if not allowed:
+                        refused[application_id] = why
+                        continue
                 self.send_results.pop(application_id, None)
                 self.send_requests[application_id] = {"id": application_id, "requestId": secrets.token_hex(6),
                                                       "at": datetime_now()}
@@ -1766,6 +1785,10 @@ class App:
                 set_application_status(self.config.application_output_dir, application_id, "skipped")
                 self.record_outcome(application_id, "skipped")
             self.sync_tracker(self.config)
+        elif answer == "yes" and not getattr(self.config, "auto_send", False):
+            # HQ 15 Dec, item 2: sending is off; the job is approved and she sends it herself.
+            manifest["daily_answer"]["result"] = "approved, send it yourself"
+            self._write_manifest(row, manifest)
         elif answer == "yes" and by == "window" and str(getattr(self.config, "form_filler", "claude")) == "claude":
             # Claude in Chrome sends it: the same command as the phone answer, as its own process.
             subprocess.Popen([sys.executable, "-m", "jobfilter.daily", "send", application_id, "--config", str(self.config_path)],
@@ -1842,6 +1865,16 @@ class App:
                 f"<p>Opening the form: <a href=\"{safe}\">{safe}</a></p>"
                 f"<script>setTimeout(() => location.replace({json.dumps(link)}), 1200);</script>")
 
+    def upload_allowed(self, application_id: str) -> dict[str, object]:
+        """Check the current local package before the extension uploads any files."""
+        from .gate import submission_allowed
+        row = next((item for item in _queue_rows(self.config.application_output_dir)
+                    if str(item["application_id"]) == application_id), None)
+        if row is None or row["submission_status"] not in {"not_submitted", "approved", "opened"}:
+            return {"allowed": False, "reason": "the package is not open for uploads"}
+        allowed, reason = submission_allowed(Path(str(row["package_dir"])), self.config, "fill")
+        return {"allowed": allowed, "reason": reason}
+
     def upload_report(self, body: dict[str, object]) -> dict[str, object]:
         """What the extension put into the file fields of one page (extension_mode: uploads): kept per page in the
         package (upload_report.json); the daily run merges it with Claude's result."""
@@ -1856,12 +1889,23 @@ class App:
         except (OSError, ValueError):
             report = {"pages": {}}
         clean = lambda value, size=200: str(value or "")[:size]  # noqa: E731
+        at = datetime_now()
         uploads = [{"field": clean(item.get("field"), 80), "files": [clean(name, 120) for name in (item.get("files") or [])][:20],
-                    "status": clean(item.get("status"), 30), "why": clean(item.get("why"))}
+                    "field_id": clean(item.get("field_id"), 80), "kind": clean(item.get("kind"), 40),
+                    "required": item.get("required") is True, "filled": item.get("filled") is True,
+                    "status": clean(item.get("status"), 30), "why": clean(item.get("why")), "at": at}
                    for item in (body.get("uploads") or [])[:30] if isinstance(item, dict)]
-        report["pages"][clean(body.get("page"), 300)] = {
-            "at": datetime_now(), "uploads": uploads, "empty": [clean(item, 80) for item in (body.get("empty") or [])][:30],
-            "notes": [clean(item) for item in (body.get("notes") or [])][:10]}
+        page = clean(body.get("page"), 300)
+        pages = report.setdefault("pages", {})
+        # Steps may replace their controls without changing the address. Retain the earlier fields,
+        # and replace the report for the same control when it is scanned again.
+        key = lambda item: (item.get("field_id"), item.get("field"))  # noqa: E731
+        previous = {key(item): item for item in pages.get(page, {}).get("uploads", []) if item.get("field_id")}
+        previous.update((key(item), item) for item in uploads)
+        pages[page] = {
+            "at": at, "inventory": body.get("inventory") is True, "uploads": list(previous.values()),
+            "empty": [clean(item, 80) for item in (body.get("empty") or [])][:30],
+            "notes": [clean(item, 200) for item in (body.get("notes") or [])][:10]}
         from .safeio import atomic_write_json
         atomic_write_json(path, report)
         return {"stored": True}
@@ -1888,7 +1932,11 @@ class App:
                 "postal_code", "city", "country", "birth_date", "nationality", "german_level", "english_level",
                 "other_languages", "start_date", "notice_period", "salary", "driving_licence", "relocation",
                 "travel_willingness", "work_authorisation_text", "linkedin", "highest_education")
-        profile = data.get("profile") or {}
+        profile = dict(data.get("profile") or {})
+        from .profilecheck import salary_confirmed
+        confirmed_salary = salary_confirmed(Path(self.config.job_documents_dir))
+        if not confirmed_salary:
+            profile.pop("salary", None)
         held = bool(package.get("letter_hold") or package.get("letter_pending"))
         link, kind = self.form_link(row)
         from .applyroute import ad_source
@@ -1896,7 +1944,7 @@ class App:
         return {"id": application_id, "title": row["title"], "employer": row["employer"],
                 "url": link or str((package.get("urls") or [""])[0]), "link_kind": kind,
                 "person": {**{key: profile.get(key) for key in keep if str(profile.get(key) or "").strip()},
-                           "source": source},
+                           "source": source, **self._form_person_extra(profile)},
                 "letter_text": "" if held else str(package.get("letter_text") or ""),
                 "files": {"cv": path(package.get("cv")), "letter": "" if held else path(package.get("letter")),
                           "attachments": [item for item in attachments if item],
@@ -1904,8 +1952,59 @@ class App:
                           # is not sent (a missing or placeholder file).
                           "documents_combined": path(package.get("attachments_combined")),
                           "left_out": list(package.get("attachments_left_out") or []),
-                          "all_in_one": path(package.get("combined")) if not held else ""},
-                "letter_held": held, "letter_reason": str(package.get("letter_reason") or "")}
+                          "all_in_one": path(package.get("combined")) if not held else "",
+                          "cv_letter_combined": path(package.get("cv_letter_combined")) if not held else "",
+                          "letter_cv_combined": path(package.get("letter_cv_combined")) if not held else ""},
+                "letter_held": held, "letter_reason": str(package.get("letter_reason") or ""),
+                # Every form question answered (HQ 14 Dec, priority C): the free texts writer B wrote for this job
+                # (checked like a letter paragraph) and answers given before to the same question, with sources.
+                "answers": self._form_answers(row, confirmed_salary=confirmed_salary)}
+
+    def _form_person_extra(self, profile: dict) -> dict[str, object]:
+        """HQ Monday test, item 11: a date field gets the run date when she can start at once; every language of her
+        CV data (a form with more rows gets them all); a salary she has not confirmed is marked provisional."""
+        extra: dict[str, object] = {}
+        if re.search(r"sofort|immediately|asap", str(profile.get("start_date") or ""), re.I):
+            extra["start_date_iso"] = time.strftime("%Y-%m-%d")
+        try:
+            import yaml as _yaml_lib
+            cv = _yaml_lib.safe_load(Path(self.config.cv_data_path).read_text(encoding="utf-8")) or {}
+            extra["languages"] = [{"language": str(item.get("language") or ""), "level": str(item.get("level") or "")}
+                                  for item in cv.get("languages") or [] if isinstance(item, dict) and item.get("language")]
+        except Exception:  # noqa: BLE001 - the levels of the profile only
+            pass
+        try:
+            from .enrichment import _yaml as read_yaml
+            answers = read_yaml(Path(self.config.job_documents_dir) / "profile_answers.yaml").get("answers") or []
+            confirmed = any(str(item.get("topic")) == "salary" and item.get("answer") == "yes" for item in answers
+                            if isinstance(item, dict))
+        except Exception:  # noqa: BLE001
+            confirmed = False
+        if profile.get("salary") and not confirmed:
+            extra["salary_provisional"] = True
+        return extra
+
+    def _form_answers(self, row, *, confirmed_salary: bool = True) -> dict[str, object]:
+        from . import formquestions
+        from .agentwriter import form_answers
+        try:
+            free = {key: value for key, value in form_answers(Path(str(row["package_dir"]))).items()}
+        except Exception:  # noqa: BLE001 - no free text: such a question waits for her
+            free = {}
+        try:
+            before = formquestions.known(self.config_path.parent)
+        except Exception:  # noqa: BLE001
+            before = []
+        if not confirmed_salary:
+            from .formquestions import kind_of
+            before = [item for item in before if kind_of(item.get("question")) != "salary"
+                      and not str(item.get("source") or "").startswith("person.salary")]
+        from .enrichment import confirmed_station_answers
+        evidence = getattr(self.config, "evidence_path", None)
+        confirmed = confirmed_station_answers(Path(self.config.job_documents_dir), Path(evidence) if evidence else None)
+        return {"free_text": free, "known": before, "confirmed_experience": {
+            item["id"]: {"station": item["station"], "statement": item["statement"]} for item in confirmed
+        }}
 
     def daily_sent(self, body: dict[str, object]) -> dict[str, object]:
         """The result of a send by Claude in Chrome after her yes; only a confirmation marks the job as sent."""
@@ -2205,9 +2304,11 @@ class App:
                 workbook_path=config.application_workbook,
                 database_path=config.database_path,
                 answer_bank_path=config.answer_bank_path,
+                salary_docs=config.job_documents_dir,
                 backfill_descriptions=False,
                 cv_data_path=config.cv_data_path if config.extended_form_filling else None,
                 form_agent=bool(getattr(config, "form_agent", False)),
+                gate_config=config,
                 extension_mode=str(getattr(config, "extension_mode", "full") or "full"),
                 attachment_index=config.attachment_index_path if getattr(config, "attachment_index", False) else None,
                 cv_pending_ids=set(self.cv_pending),
@@ -2239,6 +2340,12 @@ class App:
                     if item["application_id"] == application_id), None)
         if row is None or row["submission_status"] not in {"needs_hook", "not_submitted", "approved", "opened"}:
             raise ValueError("This application is no longer open.")
+        from .gate import gated_extension, submission_allowed
+        if gated_extension(config):
+            allowed, reason = submission_allowed(Path(str(row["package_dir"])), config, "fill")
+            if not allowed:
+                self.prepare_errors[application_id] = reason
+                raise ValueError(reason)
         if application_id in self.exported(config) and not self.attachments_changed(config):
             self.form_ready[application_id] = time.monotonic()
             self.prepare_errors.pop(application_id, None)
@@ -2354,6 +2461,11 @@ class App:
         from .autofill import indexed_uploads
         manifest = self.manifest(row)
         blocker = self.draft_blocker(config, row, manifest)
+        from .gate import gated_extension, provisional_salary, submission_allowed
+        if not blocker and gated_extension(config):
+            package = Path(str(row["package_dir"]))
+            allowed, reason = submission_allowed(package, config, "fill")
+            blocker = provisional_salary(package, config) if allowed else reason
         if blocker:
             self.notice("E-mail draft not offered yet", f"{row['title']}: {blocker}.", "needs")
             self.last_draft_reason = blocker
@@ -2844,6 +2956,20 @@ class App:
                 saved["extension"] = ("refreshed: " + ", ".join(map(str, refreshed.get("packages") or []))
                                       if "error" not in refreshed else f"not refreshed: {refreshed['error']}")
             return saved
+        if path == "/api/profile-answer":
+            # Her answer to one profile question (HQ 14 Dec, enrichment): stored as she gave it.
+            from . import enrichment
+            return enrichment.answer(self.config_path.parent, str(body.get("id") or ""), str(body.get("answer") or ""),
+                                     str(body.get("station") or ""), str(body.get("statement") or ""),
+                                     docs=Path(self.config.job_documents_dir),
+                                     profile_path=Path(self.config.applicant_profile_path),
+                                     bank_path=Path(self.config.answer_bank_path))
+        if path == "/api/library-review":
+            # HQ review P2.9: her yes or no to one proposed item of the experience library.
+            from . import library
+            return library.review(self.config_path.parent, str(body.get("id") or ""), str(body.get("answer") or ""),
+                                  str(body.get("statement") or ""), str(body.get("station") or ""),
+                                  docs=Path(self.config.job_documents_dir))
         if path == "/api/form-data":
             return self.form_data(str(body.get("id") or ""))
         if path == "/api/daily-sent":
@@ -3323,6 +3449,8 @@ class App:
                 return False
         except Exception:  # noqa: BLE001 - the window's own rule still applies
             pass
+        if getattr(self.config, "daily_start_requests", False):
+            return False   # HQ 14 Dec 23:20: the app waits for start requests ("Quit jobfilter" still ends it)
         if self.bye_at and now - self.bye_at > 8 and self.last_ping <= self.bye_at:
             return True
         return now - self.last_ping > IDLE_SECONDS
@@ -3586,7 +3714,11 @@ def make_handler(app: App) -> type[BaseHTTPRequestHandler]:
                 except ValueError:
                     self._json(HTTPStatus.BAD_REQUEST, {"error": "invalid JSON"})
                     return
-                self._guarded(lambda: app.upload_report(body if isinstance(body, dict) else {}))
+                body = body if isinstance(body, dict) else {}
+                if body.get("check") is True:
+                    self._guarded(lambda: app.upload_allowed(str(body.get("id") or "")))
+                else:
+                    self._guarded(lambda: app.upload_report(body))
                 return
             token = self.headers.get("X-JF-Token")
             if parts.path == "/api/bye":  # sent while the window closes, where no header can be set
@@ -3703,7 +3835,15 @@ def serve(config_path: str | Path, *, port: int = 8791, open_browser: bool = Tru
         open_window(url)
 
     def watch() -> None:
+        last = 0.0
         while not app.quit_requested.is_set() and not (open_browser and app.should_stop(time.monotonic())):
+            if getattr(app.config, "daily_start_requests", False) and time.monotonic() - last >= 10:
+                last = time.monotonic()
+                try:   # HQ 14 Dec 23:20: one run per start request, no click on the screen
+                    from .startrequest import handle
+                    handle(Path(app.config_path).resolve().parent, Path(app.config_path).resolve())
+                except Exception:  # noqa: BLE001 - the next look tries again
+                    pass
             time.sleep(1)
         server.shutdown()
 

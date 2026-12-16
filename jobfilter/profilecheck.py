@@ -28,6 +28,15 @@ def _yaml(path: Path) -> dict[str, Any]:
     return data if isinstance(data, dict) else {}
 
 
+def salary_confirmed(docs: Path) -> bool:
+    """Missing or unreadable confirmation leaves the salary private."""
+    answers = _yaml(docs / "profile_answers.yaml").get("answers")
+    return isinstance(answers, list) and any(
+        isinstance(item, dict) and item.get("topic") == "salary" and item.get("answer") == "yes"
+        for item in answers
+    )
+
+
 def salary_known(docs: Path, profile: dict[str, Any]) -> bool:
     if str(profile.get("salary") or "").strip():
         return True

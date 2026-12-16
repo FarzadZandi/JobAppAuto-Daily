@@ -528,6 +528,12 @@ OFFICE_FOR_FIELD = _rx(
     r"auswert|sachbearb)\w*|(?:koordinat\w*|assistenz|assistent\w*|unterstuetzung|steuerung|disposition|"
     r"sachbearbeit\w*|support|planung|organisation|backoffice|innendienst\w*)\s+(?:des\s+|der\s+|im\s+|fuer\s+den\s+|"
     r"mit\s+|und\s+)?aussendienst\w*|innendienst\w*[^|]{0,40}aussendienst")
+# HQ Monday test 14 Dec, item 4d: the title's "Außendienst" drops a job only when the job itself is field work
+# ("Außendienstmitarbeiter", "im Außendienst", "Vertriebsaußendienst", "Gebietsverkaufsleiter"); a compound about the
+# field staff ("Servicedisponent Außendienstpersonal") is an office job.
+FIELD_TITLE = _rx(r"aussendienstmitarbeit\w*|aussendienstler\w*|aussendienst(?:verkaeuf|vertrieb|berat|referent)\w*|"
+                  r"(?:im|fuer den|in den|und|/)\s*aussendienst\b|\baussendienst\b(?!\w)|vertriebsaussendienst\w*|"
+                  r"gebietsverkaufsleit\w*|gebietsleit\w*|field sales|sales representative")
 _TRAVEL_WORD = r"(?:reisetaetigkeit|reiseanteil|reisebereitschaft|reisen|travel(?:ling)?)"
 FIELD_SIGNALS = (
     ("travel share of half or more", _rx(

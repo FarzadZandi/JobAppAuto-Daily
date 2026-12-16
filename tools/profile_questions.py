@@ -264,10 +264,20 @@ def main(argv: list[str] | None = None) -> int:
     one.add_argument("--top", type=int, default=12)
     two = sub.add_parser("answer")
     two.add_argument("id")
-    two.add_argument("choice", choices=["yes", "no"])
+    two.add_argument("choice", help="yes, used, basic, no, unknown, or one of the question's options")
     two.add_argument("--folder", default=".")
     two.add_argument("--station", default="")
     two.add_argument("--statement", default="")
+    four = sub.add_parser("propose", help="profile enrichment (HQ 14 Dec): likely tasks, tools and results")
+    four.add_argument("--folder", default=".")
+    five = sub.add_parser("market", help="skills the market asks for: refresh the list, ask new terms, tracker sheet")
+    five.add_argument("--folder", default=".")
+    six = sub.add_parser("explain", help="her later explanation of how she had a term (setup chat)")
+    six.add_argument("term")
+    six.add_argument("how", choices=["used", "basic", "no"])
+    six.add_argument("--station", default="")
+    six.add_argument("--statement", default="")
+    six.add_argument("--folder", default=".")
     three = sub.add_parser("add")
     three.add_argument("question")
     three.add_argument("--topic", default="")
@@ -277,6 +287,32 @@ def main(argv: list[str] | None = None) -> int:
     folder = Path(args.folder).resolve()
     if args.command == "add":
         print(json.dumps(add(folder, args.question, args.topic, args.detail), ensure_ascii=False))
+        return 0
+    if args.command == "propose":
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+        from jobfilter import enrichment
+        proposals = enrichment.propose(folder)
+        machine, readable = enrichment.write(folder, proposals)
+        print(f"{len(proposals)} new question(s): {readable}")
+        return 0
+    if args.command in {"market", "explain"}:
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+        from jobfilter import marketskills
+        from jobfilter.config import Config
+        if args.command == "market":
+            try:
+                config = Config.load(folder / "config.yaml")
+            except Exception:  # noqa: BLE001 - without a config the default folders are used
+                config = None
+            print(json.dumps(marketskills.after_run(folder, config), ensure_ascii=False))
+        else:
+            print(json.dumps(marketskills.explain(folder, args.term, args.how, args.station, args.statement),
+                             ensure_ascii=False))
+        return 0
+    if args.command == "answer" and args.id.startswith("P"):
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+        from jobfilter import enrichment
+        print(json.dumps(enrichment.answer(folder, args.id, args.choice, args.station, args.statement), ensure_ascii=False))
         return 0
     if args.command == "collect":
         questions = collect(folder, args.top)

@@ -7,13 +7,15 @@ EXCLUDED_NAMES = {"Job App Docs", "Bewerbungen"}
 
 
 def _size(path: Path) -> int:
-    if path.is_symlink():
-        return 0
-    if path.is_file():
-        try:
-            return path.stat().st_size
-        except OSError:
+    # A Windows junction or reparse point that cannot be read (WinError 1920 on her PC, 15 Dec) counts as 0 bytes;
+    # it must never stop the app from starting.
+    try:
+        if path.is_symlink() or getattr(path, "is_junction", lambda: False)():
             return 0
+        if path.is_file():
+            return path.stat().st_size
+    except OSError:
+        return 0
     total = 0
     try:
         children = list(path.iterdir())

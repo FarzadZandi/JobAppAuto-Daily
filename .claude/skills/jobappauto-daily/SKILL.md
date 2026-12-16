@@ -5,8 +5,7 @@ description: Run the person's daily job applications with JobAppAuto (search, ch
 
 # Daily applications
 
-Work in the JobAppAuto folder. Spend as few tokens as possible: the app does the work, you start it, ask once and
-pass on her answers. Never tick a consent box, solve a CAPTCHA, type a password or create an account.
+Work in the JobAppAuto folder. Spend few tokens: the app does the work; you start it, ask once, pass on her answers. Never tick a consent box, solve a CAPTCHA, type a password or create an account.
 
 1. Run and wait (it ends by itself). Scheduled task: `auto` (runs only when due); by hand: `run`.
    Mac: `bash "./Run daily (Mac).command" auto`   Windows: `"Run daily (Windows).bat" auto`
@@ -18,7 +17,8 @@ pass on her answers. Never tick a consent box, solve a CAPTCHA, type a password 
 2. Do not fill forms yourself. Name `browser_help` entries in step 6.
 3. If `ask` is empty: one short notification with the counts, `emails` and Today.md. Stop. E-mails are never
    asked: she sends them herself.
-4. Ask her once, by one notification to her phone, in plain German: one numbered line per `ask` job (this run's),
+4. If `salary_note`: add "Gehalt vorläufig."
+   Ask her once, by one notification to her phone, in plain German: one numbered line per `ask` job (this run's),
    "<Nr>. <Arbeitgeber>: <Stelle> (Anschreiben: <letter>)", then
    "Antworten pro Nummer: ja / nein / später, oder: alle ja / alle nein". Add the `counts` sentences, `emails`
    ("5 E-Mails bereit: öffnen und senden"), the FOR HER count and Today.md.

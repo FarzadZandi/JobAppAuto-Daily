@@ -366,7 +366,8 @@ def fill_all(forms: Sequence[Mapping[str, Any]], config, *, mode: str = "fill", 
         listed = []
         for item in forms:
             entry = {key: item.get(key) for key in ("id", "title", "employer", "url", "link_kind", "person",
-                                                    "letter_text", "letter_held", "find_on_site")}
+                                                    "letter_text", "letter_held", "find_on_site", "answers",
+                                                    "required_seen")}
             entry = {key: value for key, value in entry.items() if value is not None}
             entry["go"] = f"{base_url.rstrip('/')}/go/{item.get('id')}" if base_url else str(item.get("url") or "")
             entry["mode"] = mode
@@ -488,9 +489,11 @@ def uploads_since(folder: Path, since: str) -> dict[str, Any]:
     try:
         report = json.loads((Path(folder) / "upload_report.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return {"pages": 0, "uploads": [], "empty": [], "notes": []}
+        return {"pages": 0, "inventory": False, "uploads": [], "empty": [], "notes": []}
     pages = [page for page in (report.get("pages") or {}).values() if str(page.get("at") or "") >= since]
-    return {"pages": len(pages), "uploads": [item for page in pages for item in page.get("uploads") or []],
+    return {"pages": len(pages), "inventory": bool(pages) and all(page.get("inventory") is True for page in pages),
+            "uploads": [item for page in pages for item in page.get("uploads") or []
+                        if str(item.get("at") or page.get("at") or "") >= since],
             "empty": [item for page in pages for item in page.get("empty") or []],
             "notes": [item for page in pages for item in page.get("notes") or []]}
 
@@ -499,6 +502,11 @@ def merge(result: Mapping[str, Any], uploads: Mapping[str, Any]) -> dict[str, An
     """One result per form: fields from Claude, files per field from the extension, what is left and why."""
     merged = dict(result)
     merged["uploads"] = list(uploads.get("uploads") or [])
+    merged["upload_inventory"] = uploads.get("inventory") is True
+    required = [item for item in merged["uploads"] if item.get("required") is True]
+    for key, items in (("required_seen", required), ("fields_open", required_unfilled_uploads(merged))):
+        labels = [str(item.get("field") or "required upload field") for item in items]
+        merged[key] = list(dict.fromkeys([*(merged.get(key) or []), *labels]))
     empty = list(dict.fromkeys(uploads.get("empty") or []))
     waited = str(result.get("upload_wait") or "")
     if waited == "timeout" and not uploads.get("pages"):
@@ -514,6 +522,11 @@ def merge(result: Mapping[str, Any], uploads: Mapping[str, Any]) -> dict[str, An
     return merged
 
 
+def required_unfilled_uploads(result: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+    return [item for item in result.get("uploads") or [] if isinstance(item, Mapping)
+            and item.get("required") is True and item.get("filled") is not True]
+
+
 def per_file(files: Mapping[str, Any], result: Mapping[str, Any]) -> list[dict[str, Any]]:
     """form_result.json "files" (Farzad, 2026-12-13): per file of this job, the field it went into, or why not.
     ``files`` is the form data's "files" (cv, letter, attachments, documents_combined, left_out)."""
@@ -521,6 +534,14 @@ def per_file(files: Mapping[str, Any], result: Mapping[str, Any]) -> list[dict[s
     for item in result.get("uploads") or []:
         for name in item.get("files") or []:
             uploaded.setdefault(str(name), []).append(str(item.get("field") or "upload field"))
+    for key, parts in (("all_in_one", ("cv", "letter", "documents_combined")),
+                       ("cv_letter_combined", ("cv", "letter")), ("letter_cv_combined", ("cv", "letter"))):
+        bundle = Path(str(files.get(key) or "")).name
+        if bundle and bundle in uploaded:
+            for part in parts:
+                name = Path(str(files.get(part) or "")).name
+                if name:
+                    uploaded.setdefault(name, uploaded[bundle])
     stopped = str(result.get("stopped_at") or "")
     answered = bool(result.get("uploads")) or not str(result.get("upload_wait") or "") == "timeout"
     why_empty = "; ".join(str(item) for item in result.get("uploads_empty") or [])
@@ -535,8 +556,16 @@ def per_file(files: Mapping[str, Any], result: Mapping[str, Any]) -> list[dict[s
             why = why_empty
         elif stopped and stopped not in {"send", ""}:
             why = f"not reached: the form stopped at {stopped}"
+        elif result.get("upload_inventory") is not True:
+            why = "file fields were not verified"
         else:
-            why = "the form had no place for it"
+            matching = {"cv": {"cv"}, "letter": {"letter"}, "attachment": {"attachments", "mixed_restricted",
+                        "mixed_residence_attachments"}}[kind] | {"documents", "generic", ""}
+            fields = [str(item.get("field") or "upload field") for item in result.get("uploads") or []
+                      if item.get("kind", "") in matching and item.get("filled") is not True]
+            if not fields and not any(item.get("kind", "") in matching for item in result.get("uploads") or []):
+                return {"file": name, "kind": kind, "why": "the form had no place for it", "no_matching_field": True}
+            why = "not uploaded into " + ", ".join(fields) if fields else "a matching field already holds another file"
         return {"file": name, "kind": kind, "why": why}
 
     rows = []
@@ -558,7 +587,7 @@ def per_file(files: Mapping[str, Any], result: Mapping[str, Any]) -> list[dict[s
 
 def attachments_ok(rows: Sequence[Mapping[str, Any]]) -> tuple[bool, str]:
     """The quality check: every required attachment was uploaded, or the form had no place for it."""
-    bad = [row for row in rows if not row.get("uploaded_into") and row.get("why") != "the form had no place for it"]
+    bad = [row for row in rows if not row.get("uploaded_into") and row.get("no_matching_field") is not True]
     if not rows:
         return True, "no attachment for this form"
     if bad:

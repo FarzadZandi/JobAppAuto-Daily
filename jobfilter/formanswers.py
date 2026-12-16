@@ -486,6 +486,8 @@ def answer_fields(
         return {"suggestions": suggestions, "answers": [], "rejected": rejected, "yours": yours, "cached": False, "model": model}
     profile = data.get("profile", {})
     bank = load_bank(bank_path) if bank_path else empty_bank()
+    if data.get("salary_confirmed") is False:
+        bank["facts"].pop("salary", None)
     # The language of the page: the language of most of its questions (Real Use Fixes 2). Each answer is written in its
     # own question's language; a question without clear words ("Motivation") takes this one.
     page_language = form_language([field.get("label") for field in fields])
@@ -732,7 +734,10 @@ def chat_answer(
                    "letter_text": ""} if not package else package
     context = facts_text(profile, package)
     description = str(package.get("job_description") or "")[:15000]
-    bank_context = answer_bank_context(load_bank(bank_path)) if bank_path else ""
+    bank = load_bank(bank_path) if bank_path else empty_bank()
+    if data.get("salary_confirmed") is False:
+        bank["facts"].pop("salary", None)
+    bank_context = answer_bank_context(bank) if bank_path else ""
     turns = []
     for item in list(history)[-6:]:
         role = "Bewerber" if item.get("role") == "user" else "Claude"

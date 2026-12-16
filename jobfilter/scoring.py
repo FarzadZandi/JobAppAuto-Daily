@@ -74,6 +74,39 @@ class ScoreResult:
         }
 
 
+
+PART_TIME_HOURS = re.compile(r"(?:teilzeit|part[- ]time)[^.;|\n]{0,60}?(?<!\d)(\d{1,2})(?:\s*(?:-|–|bis)\s*(\d{1,2}))?\s*"
+                             r"(?:wochen)?(?:stunden|std\.?|h\b|hours)|(?<!\d)(\d{1,2})(?:\s*(?:-|–|bis)\s*(\d{1,2}))?\s*"
+                             r"(?:wochen)?(?:stunden|std\.?|hours)[^.;|\n]{0,40}(?:teilzeit|part[- ]time)", re.I)
+
+
+def without_intro(body: str) -> str:
+    """The ad without its company introduction ("Über uns", "Wer wir sind"), when the ad has headings."""
+    try:
+        from .requirements import sections
+        found, mode = sections(body)
+    except Exception:  # noqa: BLE001 - the whole text
+        return str(body or "")
+    if mode != "sections" or not found.get("about") or not (found.get("tasks") or found.get("must")):
+        return str(body or "")
+    text = str(body or "")
+    for item in found["about"]:
+        text = text.replace(item, " ")
+    return text
+
+
+def part_time_only(body: str) -> str:
+    """The ad's text offers part-time with fewer than 35 hours and no full-time (HQ Monday test, item 4e: the
+    Arbeitsagentur type said "Vollzeit, Teilzeit" for "Teilzeit, 25-30 Stunden pro Woche"). Returns the words."""
+    text = str(body or "")
+    if re.search(r"vollzeit|full[- ]time|40\s*(?:stunden|std)|38[,.]?5?\s*(?:stunden|std)", text, re.I):
+        return ""
+    for match in PART_TIME_HOURS.finditer(text):
+        numbers = [int(value) for value in match.groups() if value]
+        if numbers and max(numbers) < 35:
+            return match.group(0).strip()
+    return ""
+
 def load_keywords(path: str | Path) -> dict[str, Any]:
     with Path(path).open(encoding="utf-8") as handle:
         data = json.load(handle)
@@ -303,8 +336,10 @@ def _employment_gate(title: str, body: str, structured: str, keywords: Mapping[s
         " fsj", "fsj ", " bfd", "bfd ", "referendar", "anerkennungsjahr",
     )):
         employment_format = "OTHER / EARLY CAREER"
-    elif any(term in allowed_structured for term in ("vollzeit", "full time", "full-time")):
+    elif any(term in allowed_structured for term in ("vollzeit", "full time", "full-time")) and not part_time_only(body):
         employment_format = "FULL-TIME / VOLLZEIT"
+    elif any(term in allowed_structured for term in ("vollzeit", "full time", "full-time")):
+        employment_format = "PART-TIME / TEILZEIT"   # HQ Monday test, item 4e: the ad's own hours beat the BA type
     elif any(term in allowed_structured for term in ("teilzeit", "part time", "part-time")):
         employment_format = "PART-TIME / TEILZEIT"
     elif any(term in evidence_text for term in WERKSTUDENT_TERMS):
@@ -421,8 +456,8 @@ def title_gate(title: str, keywords: Mapping[str, Any]) -> tuple[str, str, str] 
         if hits and group_name in ("excluded_title_roles", "commercial_title_roles"):
             # HQ (2026-12-11, a real setup): "Außendienstkoordination", "Innendienst mit Außendienstunterstützung"
             # are office jobs about the field team; the split gate decides them with the ad's text.
-            from .fitgate import OFFICE_FOR_FIELD
-            if OFFICE_FOR_FIELD.search(normalized_title):
+            from .fitgate import FIELD_TITLE, OFFICE_FOR_FIELD
+            if OFFICE_FOR_FIELD.search(normalized_title) or not FIELD_TITLE.search(normalized_title):
                 hits = [hit for hit in hits if "aussendienst" not in normalize(str(hit))]
         if hits and group_name in ("excluded_title_roles", "commercial_title_roles") and target_beats(
                 normalized_title, hits, keywords):
@@ -625,9 +660,13 @@ def _score_text(
     german_regex = _regex_hit(full_text, keywords["regex"].get("penalty_language_de_high"))
     if german_regex and german_regex not in german_hits:
         german_hits.append(german_regex)
+    # HQ Monday test, item 5: a staffing agency's company text ("Erfahrung in den Bereichen Vertrieb, Customer
+    # Service") gave trade jobs a CV family; the family terms are read without the ad's company introduction.
+    family_body = normalize(without_intro(body))
+    family_text = f"{normalized_title} {family_body}".strip()
     body_strong: dict[str, tuple[str, ...]] = {}
     for key, family in keywords["cv_families"].items():
-        body_strong[_family_id(key)] = _hits(normalized_body, family["strong_terms"])
+        body_strong[_family_id(key)] = _hits(family_body, family["strong_terms"])
     body_analysis = _hits(normalized_body, keywords["analysis_task"])
     wrong_hits: list[str] = []
     for name, group in keywords["kill_conditional"].items():
@@ -644,8 +683,8 @@ def _score_text(
     any_weak = False
     for key, family in keywords["cv_families"].items():
         family_id = _family_id(key)
-        strong = _hits(full_text, family["strong_terms"])
-        weak = _hits(full_text, family["weak_terms"])
+        strong = _hits(family_text, family["strong_terms"])
+        weak = _hits(family_text, family["weak_terms"])
         matched[f"{family_id}.strong"] = strong
         matched[f"{family_id}.weak"] = weak
         any_strong = any_strong or bool(strong)

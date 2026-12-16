@@ -197,6 +197,7 @@ def build(root: Path, employer: Employer, extension_dir: Path) -> dict[str, str]
         "application_workbook": "out/Bewerbungen.xlsx", "form_filler": "claude", "form_model": "haiku",
         "extension_mode": "uploads", "attachment_index": False, "application_attachment_allowlist": [],
         "applicant_file_stem": "Lena_Muster", "daily_auto": 5, "daily_prepare": 5,
+        "auto_send": True,   # fictional employer on a local page only
     }, allow_unicode=True), encoding="utf-8")
     ids = {}
     for position, (case, application_id, _) in enumerate(JOBS, 1):

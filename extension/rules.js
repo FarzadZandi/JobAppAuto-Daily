@@ -374,6 +374,10 @@
     const separate = Boolean(pkg.separate_attachments);
     const allAttachments = () => (indexed ? (separate ? present.map((category) => pkg.attachment_categories[category])
       : [pkg.attachments_combined]).filter(Boolean) : (pkg.attachments || []));
+    const wholeDocuments = (field) => pkg.uploads_only && pkg.attachments_combined
+      && accept(field, pkg.attachments_combined) && (
+        !present.length || (holders.length <= 1 && categoriesOf(field).length === present.length)
+        || (!indexed && field.multiple));
     // The attachment files for some categories within the field's limits (Forms fix, HQ 2026-12-12: a real job board's
     // "Weitere Dokumente" took 10 MB per file, the combined file was larger and nothing was attached). The file of all
     // of them when it fits; else, for a field of several files, each category's own file; for a field of one file, the
@@ -516,14 +520,25 @@
       } else if (key === 'residence') put(field, pkg.residence_documents || []);
       else if (key === 'photo') put(field, []);
       else if (key === 'letter') put(field, [pkg.letter]);
-      else if (key === 'cv') put(field, field.multiple ? [pkg.cv, pkg.letter, ...allAttachments()] : [cvFirst()]);
-      else if (key === 'attachments') {
+      else if (key === 'cv') put(field, pkg.uploads_only ? [pkg.cv]
+        : field.multiple ? [pkg.cv, pkg.letter, ...allAttachments()] : [cvFirst()]);
+      else if (key === 'attachments' && pkg.uploads_only) {
+        const typed = typedFor(field);
+        if (typed) put(field, [typed]);
+        else if (wholeDocuments(field)) put(field, [pkg.attachments_combined]);
+        else if (indexed) {
+          const { files, left, manual } = fitted(field, categoriesOf(field));
+          put(field, files, [...files, ...left]);
+          if (manual.length) plan[field.uid].manual = manual;
+        } else put(field, pkg.attachments || []);
+      } else if (key === 'attachments') {
         if (field.multiple) put(field, [pkg.cv, pkg.letter, ...allAttachments()]);
         else putApplicationBundle(field);
       } else if (field.multiple) put(field, [pkg.cv, pkg.letter, ...allAttachments()]);
       else putApplicationBundle(field);
       const hasLetter = (plan[field.uid].files || []).some((file) =>
         file === pkg.letter || file === pkg.combined || file === pkg.letter_cv_combined || file === pkg.cv_letter_combined);
+      if (pkg.uploads_only && ['cv', 'attachments'].includes(key)) return plan;
       if (letterTextBox && !hasLetter) return plan;   // the letter goes into the text box
       if (!pkg.letter_pending && !hasLetter && !letterAlreadyPresent) warn(noLetterField());
       return plan;
@@ -555,6 +570,7 @@
         else putApplicationBundle(field);
       }
       else if (key === 'attachments' && typedFor(field)) put(field, [typedFor(field)]);
+      else if (key === 'attachments' && wholeDocuments(field)) put(field, [pkg.attachments_combined]);
       else if (key === 'attachments' && indexed) {
         const file = fileFor(categoriesOf(field));
         if (file && certificateOnly.has(field.uid) && used.has(identity(file))) {
@@ -576,7 +592,8 @@
     const remaining = () => {
       if (pkg.cv && !used.has(identity(pkg.cv))) return [pkg.cv];
       if (pkg.letter && !used.has(identity(pkg.letter))) return [pkg.letter];
-      if (indexed) return freeFiles();
+      if (indexed) return freeFiles().length ? freeFiles()
+        : !present.length && pkg.uploads_only ? [pkg.attachments_combined].filter(Boolean) : [];
       const extras = (pkg.attachments || []).filter((file) => !used.has(identity(file)));
       return extras;
     };

@@ -1,10 +1,11 @@
 """The cheap check before any letter (Track B, HQ 2026-12-12): one Claude Haiku request per job.
 
-In: the ad (cleaned, at most about 6,000 characters) and a profile summary of at most 200 words, built from her files
-without a model. Out: {"fit": true|false, "reason": one line, "requirements": the 5 main requirements, "knockout":
-"" or what she clearly fails}. A job that does not fit, or has a knock-out (a language level above hers, travel she
-excluded, a required degree or licence she lacks, a required field she has never worked in), gets no letter; it is
-listed under "Not for you today" with the reason and "Apply anyway". Tokens: out/check_usage.jsonl.
+In: the ad's tasks and requirements and a profile summary of at most 200 words, built from her files without a model.
+Out (HQ 14 Dec afternoon): {"hard_stop": true|false, "which": the hard reason, "requirements": the 5 main
+requirements}. Only a hard reason stops a job: a required qualification, licence or protected profession she does not
+have and cannot replace, a language level above hers that the ad requires, or a wish of hers the ad breaks (travel,
+field sales, level). General fit is never judged here; it is the chance. A stopped job is listed under "Not for you
+today" with the reason and "Apply anyway". Tokens: out/check_usage.jsonl.
 
 Her My search settings decide first, without a model (jobfilter.mysearch.rule): a CV version she switched off, an
 employer she skips, a field she avoids, a staffing agency when she wants none, a job above her level when no station of
@@ -17,24 +18,28 @@ import json
 import re
 import time
 from pathlib import Path
-from typing import Any, Callable, Mapping
+from typing import Any, Callable, Mapping, Sequence
 
 import yaml
 
+# HQ 14 Dec afternoon (Farzad's priority A): the check answers only whether a HARD reason stops the job. It never
+# judges general fit: "weak match" or "experience lies elsewhere" lowers the chance and is shown, it never stops a job.
 SCHEMA = {
     "type": "object",
     "properties": {
-        "fit": {"type": "boolean"},
-        "reason": {"type": "string"},
+        "hard_stop": {"type": "boolean"},
+        "which": {"type": "string"},
+        "which_en": {"type": "string"},
+        "quote": {"type": "string"},
         "requirements": {"type": "array", "items": {"type": "string"}, "maxItems": 5},
-        "knockout": {"type": "string"},
-        "reason_en": {"type": "string"},
-        "knockout_en": {"type": "string"},
     },
-    "required": ["fit", "reason", "requirements", "knockout", "reason_en", "knockout_en"],
+    "required": ["hard_stop", "which", "which_en", "quote", "requirements"],
 }
-SYSTEM = ("Du prüfst für eine Bewerberin, ob sich eine Bewerbung lohnt. Antworte nur mit dem verlangten JSON, kurz und "
-          "sachlich, auf Deutsch.")
+# hard-stop-2 (HQ Monday test 14 Dec): the stop must quote the ad word for word and the quote is checked in code;
+# her stations' work and her degrees are in the summary; D1 (her degree for a kaufmännische Ausbildung); D2.
+RULES_VERSION = "hard-stop-2"   # part of a verdict's key: verdicts made under the old fit rules are made again
+SYSTEM = ("Du prüfst für eine Bewerberin nur, ob ein harter Ausschlussgrund vorliegt. Du beurteilst nie, wie gut die "
+          "Stelle allgemein passt. Antworte nur mit dem verlangten JSON, kurz und sachlich.")
 
 
 
@@ -69,19 +74,124 @@ def _level(value: object) -> int:
     return 6 if re.search(r"muttersprach|native", str(value or ""), re.I) else -1
 
 
+NEXT_REQUIREMENT = re.compile(r"\s(?:jede weitere|weitere\w*|bereitschaft|erfahrung\w*|\w*kenntnisse|sehr gute\w*|"
+                              r"gute\w*|abgeschlossene\w*|fuehrerschein|idealerweise|wir bieten|ihre aufgaben|"
+                              r"teamfaehigkeit|selbststaendig\w*|hohe\w*|ausgepraegte\w*)\b")
+
+
 def _demanded(text: str, match: re.Match) -> bool:
-    """A requirement, not a plus: the sentence it stands in does not call it an advantage."""
+    """A requirement, not a plus: the requirement it stands in does not call it an advantage. The window ends at the
+    marks and also at the end of a neighbour's "von Vorteil" before it and at the start of the next requirement after
+    it (HQ Monday test, item 4b: in flattened ad text the neighbour's plus was read as this requirement's)."""
     from .fitgate import NICE
     marks = ".;\n\u2022|"
     start = max([text.rfind(mark, 0, match.start()) for mark in marks] + [match.start() - 80, 0])
+    before = list(NICE.finditer(text, start, match.start()))
+    if before:
+        start = before[-1].end()
     ends = [index for index in (text.find(mark, match.end()) for mark in marks) if index >= 0]
     end = min(ends + [match.end() + 80, len(text)])
+    following = NEXT_REQUIREMENT.search(text, match.end(), end)
+    if following:
+        end = following.start()
+    heading = NICE_INTRO.search(text, match.end(), end)   # "Nice to have: ..." after it is about what follows
+    if heading:
+        end = heading.start()
     return not NICE.search(text[start:end])
+
+
+TRAVEL_TASK = re.compile(r"(?:organisier|plan|buch|koordinier|vorbereit|abrechn)\w*\W+(?:\w+\W+){0,2}$|"
+                         r"^\W*(?:\w+\W+){0,2}(?:organisier|plan|buch|koordinier|vorbereit|abrechn)\w*")
+OTHER_LANGUAGES = {"franzoesisch": ("french", "fr"), "spanisch": ("spanish", "es"), "italienisch": ("italian", "it"),
+                   "polnisch": ("polish", "pl"), "niederlaendisch": ("dutch", "nl"), "tuerkisch": ("turkish", "tr"),
+                   "russisch": ("russian", "ru"), "chinesisch": ("chinese", "zh"), "japanisch": ("japanese", "ja"),
+                   "tschechisch": ("czech", "cs"), "portugiesisch": ("portuguese", "pt"), "arabisch": ("arabic", "ar"),
+                   "rumaenisch": ("romanian", "ro"), "ungarisch": ("hungarian", "hu"), "schwedisch": ("swedish", "sv"),
+                   "daenisch": ("danish", "da")}
+LANGUAGE_REQUIRED = r"(?:verhandlungssicher|fliessend|sehr gut\w*|gut\w*|zwingend|erforderlich|vorausgesetzt|" \
+                    r"muttersprach\w*|\b[bc][12]\b|fluent|required|business)"
+GERMAN_EN = re.compile(r"german\W{0,3}\(?\s*(c1|c2)\b|german[^.;|\n]{0,20}\b(c1|c2)\b|fluent (?:in )?german|"
+                       r"native (?:level )?german")
+OCCASIONAL = re.compile(r"gelegentlich\w*\s+(?:\w+\s+){0,2}(?:kundenbesuch|kundentermin|reise|dienstreise|"
+                        r"aussentermin)\w*|kundenbesuche?\b|kundentermin\w* vor ort|aussentermin\w*|"
+                        r"(?:ausgewaehlt\w*|einzeln\w*|wenige\w*) (?:veranstaltungen|events|messen|messetag\w*)|"
+                        r"(?:veranstaltungen|events|messen)[^.;|\n]{0,40}reisebereit\w*|reisebereit\w*[^.;|\n]{0,40}"
+                        r"(?:veranstaltungen|events|messen)|max\.? ?\d ?x? ?(?:pro |im )?jahr|vor ort (?:bei|beim) "
+                        r"(?:unseren |den |ihren )?kunden|persoenlich vor ort")
+
+
+def her_languages(config) -> set[str]:
+    """Folded names of every language in her files (CV data and profile)."""
+    from .keywords import fold
+    names = set()
+    for item in (_yaml(Path(config.cv_data_path)).get("languages") or []):
+        if isinstance(item, Mapping):
+            names.add(fold(item.get("language") or item.get("name") or ""))
+    profile = _yaml(Path(config.applicant_profile_path))
+    if profile.get("german_level"):
+        names.add("deutsch")
+    if profile.get("english_level"):
+        names.add("englisch")
+    return {name for name in names if name}
+
+
+def occasional_travel(config) -> bool | None:
+    """D2 (Farzad, 14 Dec 23:20): her answer to "does 'keine Reisetätigkeit' also exclude occasional customer visits
+    or a few event days?": True (fine), False (excluded) or None (not answered yet)."""
+    try:
+        from .enrichment import occasional_travel_answer
+        return occasional_travel_answer(Path(config.job_documents_dir))
+    except Exception:  # noqa: BLE001 - no answer
+        return None
+
+
+NICE_INTRO = re.compile(r"(?:idealerweise|wuenschenswert|von vorteil|nice to have|ideally|optional|pluspunkte?|"
+                        r"bonus|gerne auch|waere schoen)[^:.;|\n]{0,60}:")
+SECTION_END = re.compile(r"wir bieten|was wir bieten|das bieten wir|benefits|unser angebot|deine vorteile|"
+                         r"ihre vorteile|what we offer|good reasons|kontakt|ansprechpartner|zusaetzlich erwartet|"
+                         r"das bringst du mit|das bringen sie mit|ihr profil|dein profil|anforderungen|your profile|"
+                         r"requirements|must have|was sie mitbringen|was du mitbringst")
+
+
+def nice_spans(text: str) -> list[tuple[int, int]]:
+    """The parts of a folded ad that a heading calls ideal ("Idealerweise bringst Du Folgendes mit:", "Nice to
+    have:"), each up to the next section heading (codex review 3, job with an "Idealerweise" section)."""
+    spans = []
+    for intro in NICE_INTRO.finditer(text):
+        end = SECTION_END.search(text, intro.end())
+        spans.append((intro.start(), end.start() if end else len(text)))
+    return spans
+
+
+def in_nice_section(text: str, at: int) -> bool:
+    return any(start <= at < end for start, end in nice_spans(text))
+
+
+def _degrees(config) -> list[str]:
+    try:
+        from .reqtable import degrees_of
+        return degrees_of(config)
+    except Exception:  # noqa: BLE001 - unknown: every alternative counts
+        return []
 
 
 def knockout_rule(config, ad: str) -> str:
     """A knock-out the ad states and her profile answers, without a model; "" when none applies: travel she excluded,
-    a German or English level above hers."""
+    a German or English level above hers. One that stands only in a section the ad calls ideal is no stop:
+    "review: ..." (HQ 15 Dec, item 10: visible, waits for her)."""
+    from .keywords import fold
+    full = fold(ad)
+    must = full
+    for start, end in reversed(nice_spans(full)):
+        must = must[:start] + " " * (end - start) + must[end:]
+    found = _knockout(config, must)
+    if found:
+        return found
+    soft = _knockout(config, full)
+    return f"review: {soft} (in a part the ad calls ideal)" if soft else ""
+
+
+def _knockout(config, ad: str) -> str:
     from .fitgate import NO_TRAVEL_AT_ALL, OFFICE_SIGNALS, says_no_travel
     from .keywords import fold
     profile = _yaml(Path(config.applicant_profile_path))
@@ -90,8 +200,35 @@ def knockout_rule(config, ad: str) -> str:
     no_travel = travel == "none" or (travel not in {"some", "any"} and says_no_travel(profile.get("travel_willingness")))
     if no_travel and not NO_TRAVEL_AT_ALL.search(text) and not OFFICE_SIGNALS.search(text):
         for match in TRAVEL_DEMAND.finditer(text):
+            # "Geschäftsreisen organisieren" is a task, not travel (HQ Monday test, item 4a).
+            if TRAVEL_TASK.search(text[max(0, match.start() - 40):match.start()]) or \
+                    TRAVEL_TASK.search(text[match.end():match.end() + 40]):
+                continue
             if _demanded(text, match):
                 return f"knock-out: the ad asks for travel (\u201e{match.group(0)}\u201c); her profile excludes travel"
+    if no_travel and not NO_TRAVEL_AT_ALL.search(text):
+        occasional = OCCASIONAL.search(text)
+        if occasional and occasional_travel(config) is not True:
+            answer = occasional_travel(config)
+            return ("travel: occasional customer visits or event days (\u201e" + occasional.group(0) + "\u201c); " +
+                    ("she excludes these too" if answer is False else
+                     "she has not said yet whether occasional visits are fine (profile question)"))
+    german = _level(profile.get("german_level"))
+    found = GERMAN_EN.search(text)   # "German (C1)" written in English (HQ Monday test, item 4c)
+    if found and german >= 0 and _demanded(text, found):
+        wanted = next((value for value in found.groups() if value), "c1")
+        if LEVELS.index(wanted) > german:
+            return (f"knock-out: the ad asks for German {wanted.upper()} (\u201e{found.group(0)}\u201c); her profile "
+                    f"says {str(profile.get('german_level')).strip()}")
+    mine = her_languages(config)
+    for name, (english, _) in OTHER_LANGUAGES.items():
+        if name in mine or english in mine:
+            continue
+        for match in re.finditer(rf"\b(?:{name}|{english})\w*", text):
+            window = text[max(0, match.start() - 60):match.end() + 60]
+            if re.search(LANGUAGE_REQUIRED, window) and _demanded(text, match):
+                return (f"knock-out: the ad requires {name.capitalize()} (\u201e{window.strip()[:80]}\u201c); "
+                        "her files name no such language")
     for language, field, demands in (("German", "german_level", GERMAN_DEMAND), ("English", "english_level", ENGLISH_DEMAND)):
         hers = _level(profile.get(field))
         if hers < 0:
@@ -106,7 +243,8 @@ def knockout_rule(config, ad: str) -> str:
 
 def verdict_key(ad: str, title: str, employer: str, summary: str) -> str:
     import hashlib
-    return hashlib.sha256(json.dumps([ad, title, employer, summary], ensure_ascii=False).encode("utf-8")).hexdigest()[:16]
+    return hashlib.sha256(json.dumps([ad, title, employer, summary, RULES_VERSION], ensure_ascii=False)
+                          .encode("utf-8")).hexdigest()[:16]
 
 
 def _json_file(path: Path) -> dict:
@@ -126,9 +264,12 @@ def profile_summary(config) -> str:
     stations = []
     for item in cv.get("work") or []:
         years = f"{str(item.get('start') or '')[:4]}–{'heute' if item.get('current') else str(item.get('end') or '')[:4]}"
-        stations.append(f"{item.get('title')} ({years})")
+        # Her work in a few words per bullet (HQ Monday test, item 1: "no marketing experience" for a co-founder in
+        # digital marketing, because the check saw only titles).
+        work = "; ".join(" ".join(str(line).split()[:7]) for line in (item.get("description") or [])[:6])
+        stations.append(f"{item.get('title')} bei {item.get('employer') or ''} ({years})" + (f": {work}" if work else ""))
     if stations:
-        parts.append("Stationen: " + "; ".join(stations) + ".")
+        parts.append("Stationen: " + " | ".join(stations) + ".")
     degrees = [f"{item.get('degree')} {item.get('field') or ''}".strip() for item in cv.get("education") or []]
     if degrees:
         parts.append("Abschlüsse: " + "; ".join(degrees) + ".")
@@ -145,10 +286,10 @@ def profile_summary(config) -> str:
     confirmed = [str(item.get("statement") or "") for item in facts if item.get("confirmed") and item.get("tier") == "T1"]
     words = " ".join(parts).split()
     for statement in confirmed:
-        if len(words) + len(statement.split()) > 195:
+        if len(words) + len(statement.split()) > 300:
             break
         words += statement.split()
-    return " ".join(words[:200])
+    return " ".join(words[:320])
 
 
 def rule_skip(config, title: str, employer: str, ad: str, family: str, cv: Mapping[str, Any]) -> str:
@@ -200,18 +341,114 @@ def distance_rule(config, location: str) -> str:
 
 
 def prompt(ad: str, title: str, employer: str, summary: str) -> str:
-    return (f"Stelle: {title} bei {employer}\n\nAnzeige (Aufgaben und Anforderungen):\n{fit_ad(ad)}\n\nBewerberin (nur diese Angaben zählen):\n{summary}\n\n"
-            "Aufgabe: fit = true, wenn ihre Stationen und Kenntnisse zur Stelle passen; false, wenn die Stelle ein "
-            "anderes Fachgebiet ist (z. B. eine technische Produktlinie, Banken), deutlich höhere Erfahrung verlangt "
-            "(Senior, Experte, Leitung) oder nichts von ihrem Werdegang trifft. knockout: nur wenn die Anzeige etwas "
-            "ausdrücklich VERLANGT, das sie klar nicht hat: ein höheres Sprachniveau als ihres, Reisen, die sie "
-            "ausschließt, einen verlangten Abschluss oder Führerschein, den sie nicht hat, ein verlangtes Fachgebiet, in "
-            "dem sie nie gearbeitet hat; sonst \"\". Beispiele für Knock-outs: \"verhandlungssichere\", "
-            "\"muttersprachliche\" oder C1-Deutschkenntnisse bei Deutsch B2; \"Reisebereitschaft\", \"Willingness to "
-            "travel\" oder regelmäßige Reisen, wenn sie Reisen ausschließt; \"mehrjährige Berufserfahrung im Bereich X\", "
-            "wenn keine ihrer Stationen in X war. \"Wünschenswert\" oder \"von Vorteil\" ist nie ein Knock-out. "
-            "requirements: die 5 wichtigsten Anforderungen der Anzeige in Stichworten. reason: ein Satz. reason_en und "
-            "knockout_en: dasselbe auf Englisch (für ihre App).")
+    return (f"Stelle: {title} bei {employer}\n\nAnzeige (Aufgaben und Anforderungen):\n{fit_ad(ad)}\n\n"
+            f"Bewerberin (nur diese Angaben zählen):\n{summary}\n\n"
+            "Aufgabe: hard_stop = true NUR, wenn die Anzeige etwas ausdrücklich als Voraussetzung VERLANGT, das sie "
+            "nicht hat und nicht ersetzen kann: (1) eine bestimmte Qualifikation, Zulassung, einen Führerschein oder "
+            "einen geschützten Beruf (z. B. examinierte Pflegefachkraft, Steuerberater, Elektroniker mit Abschluss); "
+            "ihr Studium erfüllt eine verlangte kaufmännische Ausbildung, außer die Anzeige nennt einen bestimmten "
+            "Ausbildungsberuf UND Berufserfahrung in dessen Fachgebiet (z. B. Bankkaufmann mit Erfahrung im "
+            "Kreditgeschäft); (2) ein Sprachniveau über ihrem oder eine Sprache, die sie gar nicht hat "
+            "(\"verhandlungssicheres\" oder C1-Deutsch bei Deutsch B2); (3) etwas, das ihren Einstellungen "
+            "widerspricht: Reisen, die sie ausschließt, Außendienst, den sie ausschließt, eine Führungs- oder "
+            "Senior-Ebene über ihrer; (4) mehrjährige Berufserfahrung in einem bestimmten Fachgebiet, in dem sie nach "
+            "ihren Stationen nie gearbeitet hat (z. B. Personaldienstleistung, Kreditorenbuchhaltung, Zerspanung), "
+            "wenn die Anzeige sie ausdrücklich verlangt und keine Quereinsteiger einlädt. Sonst hard_stop = false. "
+            "Nie ein Ausschlussgrund: kürzere Berufserfahrung als verlangt, eine andere Branche bei passender "
+            "Tätigkeit, ein anderer Schwerpunkt, alles mit \"Wünschenswert\", \"von Vorteil\", \"idealerweise\", "
+            "\"gerne\" oder einer und/oder-Alternative, die sie erfüllt. Lies ihre Stationen genau: Marketing, "
+            "Content, CMS, SEO, Vertrieb, Kundenbetreuung und ihre Abschlüsse stehen dort. quote: die verlangende "
+            "Anforderung der Anzeige WORTGETREU (sonst \"\"). which: der harte Grund in einem Satz (Anforderung und "
+            "was ihr Profil sagt), sonst \"\"; which_en: dasselbe auf Englisch. requirements: die 5 wichtigsten "
+            "Anforderungen der Anzeige in den Worten der Anzeige.")
+
+
+ALTERNATIVE = re.compile(r"\boder\b|und/oder|bzw\.?|alternativ|vergleichbar\w*|quereinsteig\w*|ähnlich\w*|aehnlich\w*")
+TRADE = re.compile(r"bankkauf|bank\w* ausbildung|speditionskauf|spedition|zoll|arbeitsschutz|kaelte|kälte|elektro|"
+                   r"steuerfach|versicherungskauf|immobilienkauf|industriemechan|zerspan|mechatron|schreiner|tischler|"
+                   r"pflegefach|medizinische\w* fachangestellt|verwaltungsfach|notarfach|rechtsanwaltsfach|buchhalt|kreditoren|"
+                   r"debitoren|lohnabrechnung|werkzeugmechan|maschinenbau|techniker", re.I)
+AUSBILDUNG = re.compile(r"ausbildung|berufsausbildung|kauffrau|kaufmann|kaufleute|abschluss", re.I)
+
+
+OPEN_ALTERNATIVE = re.compile(r"vergleichbar\w*|quereinsteig\w*|ähnlich\w*|aehnlich\w*|alternativ\w*|kaufm\w*|"
+                              r"studium|hochschul\w*|berufserfahrung")
+
+
+def _alternative_open(tail: str, degrees: Sequence[str] | None) -> bool:
+    """An alternative she could meet: not an "oder" between trades only (Zerspanungsmechaniker oder
+    Industriemechaniker), and not a subject of study none of her degrees has (Maschinenbau ... oder vergleichbar)
+    when her degrees are known (HQ 15 Dec, item 7 on the cheap check too)."""
+    if TRADE.search(tail) and not OPEN_ALTERNATIVE.search(tail):
+        return False
+    if degrees:
+        from .reqtable import subject_match
+        if re.search(r"studium|hochschulabschluss|bachelor|master|degree", tail):
+            return subject_match(tail, degrees) is not False  # an unknown subject needs review, not rejection
+        from .reqtable import _subjects
+        return bool(_subjects(tail) & {group for degree in degrees for group in _subjects(degree)}) or not _subjects(tail)
+    return True
+
+
+def quote_holds(ad: str, quote: str, which: str = "", degrees: Sequence[str] | None = None) -> tuple[bool, str]:
+    """HQ Monday test, item 1: a hard stop holds only when its quote stands in the ad word for word (spacing and case
+    aside), in the requirements and not among the pluses, not in a sentence with idealerweise, von Vorteil,
+    wünschenswert or gerne, and not as an oder-alternative; a kaufmännische Ausbildung is met by her degree unless the
+    ad names a specific trade plus experience in its field (D1). Returns (holds, why not)."""
+    from .fitgate import NICE
+    from .keywords import fold
+    flat_ad, flat_quote = " ".join(fold(ad).split()), " ".join(fold(quote).split()).strip(" .\"'„“")
+    if len(flat_quote) < 6:
+        return False, "the check quoted no requirement of the ad"
+    if flat_quote not in flat_ad:
+        # The same words in the same order with other punctuation between them (a comma the model left out, "werbe,-"
+        # for "werbe-,") are the same passage: take the ad's own wording of it.
+        words = re.findall(r"\w+", flat_quote)
+        found = re.search(r"\W+".join(map(re.escape, words)), flat_ad) if len(words) >= 2 else None
+        if found:
+            flat_quote = found.group(0)
+    if flat_quote not in flat_ad:
+        # HQ 15 Dec, item 10 (review 3, P0-6): the quote must be a contiguous passage of the ad; scattered words
+        # are not a quote.
+        return False, f"the quoted requirement is not a passage of the ad: \u201e{quote[:80]}\u201c"
+    at = flat_ad.find(flat_quote) if flat_quote in flat_ad else -1
+    sentence = tail = flat_quote
+    if at >= 0:
+        if in_nice_section(flat_ad, at):
+            return False, f"the requirement stands in a part the ad calls ideal: \u201e{quote[:80]}\u201c"
+        # In flattened text a sentence can run over many requirements: at most 100 characters before the quote
+        start = max([flat_ad.rfind(mark, 0, at) for mark in (". ", "; ", " - ", "•", "|")] + [at - 100, 0])
+        ends = [index for index in (flat_ad.find(mark, at + len(flat_quote)) for mark in (". ", "; ", "•", "|"))
+                if index >= 0]
+        end = min(ends + [at + len(flat_quote) + 60, len(flat_ad)])
+        # a heading after the requirement ("Nice to have: ...") is about what follows it
+        heading = NICE_INTRO.search(flat_ad, at + len(flat_quote), end)
+        if heading:
+            end = heading.start()
+        # "Idealerweise ..." right after the quote starts the next requirement (it is that one's plus)
+        starts_next = re.match(r"\W*(?:idealerweise|ideally|gerne|optional|wuenschenswert)\b", flat_ad[at + len(flat_quote):end])
+        if starts_next:
+            end = at + len(flat_quote)
+        sentence = flat_ad[start:end]
+        tail = flat_ad[at:end]   # an "oder" before the quote belongs to the requirement before it
+    if NICE.search(sentence):
+        return False, f"the requirement is a plus, not a must: \u201e{quote[:80]}\u201c"
+    try:
+        from .requirements import sections
+        found, mode = sections(ad)
+        if mode == "sections" and any(flat_quote[:40] in " ".join(fold(item).split()) for item in found.get("nice") or []):
+            return False, f"the requirement stands among the pluses: \u201e{quote[:80]}\u201c"
+    except Exception:  # noqa: BLE001 - no sections: the sentence decides
+        pass
+    language_stop = re.search(r"sprach|deutsch|englisch|german|english|niveau|level|reise|travel|aussendienst|"
+                              r"außendienst", fold(which + " " + quote))
+    if ALTERNATIVE.search(tail) and not language_stop and _alternative_open(tail, degrees):
+        return False, f"the ad offers an alternative: \u201e{quote[:80]}\u201c"
+    commercial = re.search(r"kaufm|kauffrau|kaufleute|buerokauf|industriekauf|bueromanagement", sentence)
+    if commercial and AUSBILDUNG.search(sentence) and not language_stop:
+        if not (TRADE.search(sentence) and re.search(r"erfahrung", sentence)):
+            return False, "her degree meets a kaufmännische Ausbildung (Farzad's decision D1)"
+    return True, ""
 
 
 def remember_knockout(folder: Path, config, reason: str) -> dict[str, Any]:
@@ -248,17 +485,30 @@ def check(folder: Path, config, *, runner: Callable[..., Any] | None = None, ask
     # Never check a job twice (HQ 2026-12-13: a changed daily_min_chance made all 43 verdicts look stale): the
     # verdict is kept while the ad, the job and her profile summary (her files and the settings it names) stay the same.
     key = verdict_key(text, title, employer, summary)
+    knock = knockout_rule(config, text)
+    soft = knock if knock.startswith("review:") else ""
     reason = rule_skip(config, title, employer, text, str(manifest.get("primary_cv_family") or ""), cv) \
-        or knockout_rule(config, text) or distance_rule(config, str(manifest.get("location") or ""))
+        or ("" if soft else knock) or distance_rule(config, str(manifest.get("location") or ""))
     earlier = _json_file(folder / "fit_check.json")
     same = earlier.get("key") == key or (not earlier.get("key") and earlier.get("settings") == settings)
     if reason:
         verdict = {"fit": False, "reason": reason, "requirements": [], "knockout": reason if reason.startswith("knock-out")
-                   else "", "by": "rule", "tokens": 0}
+                   else "", "by": "rule", "tokens": 0, "decision": "stop"}
         if reason.startswith("knock-out"):
             verdict["reason"] = reason
+    elif soft:
+        verdict = {"fit": True, "reason": soft, "requirements": [], "knockout": "", "by": "rule", "tokens": 0,
+                   "overruled": soft[len("review: "):], "decision": "review"}
     elif earlier.get("by") in {"haiku", "writer"} and same:
         verdict = {**earlier, "tokens": 0, "reused": True}
+        if earlier.get("decision") == "review" and earlier.get("quote") and earlier.get("overruled"):
+            # The quote check is the app's own and may have changed since (no model): checked again on reuse.
+            claimed = str(earlier.get("claimed") or earlier.get("quote"))
+            held, why_not = quote_holds(text, str(earlier["quote"]), claimed, _degrees(config))
+            if held:
+                verdict.update(knockout=claimed, reason="hard stop: " + claimed, overruled="", decision="stop")
+            else:
+                verdict["overruled"] = why_not
     else:
         if employer_words(text) < 60:
             verdict = {"fit": True, "reason": "the ad text could not be read; checked when she pastes it",
@@ -274,15 +524,27 @@ def check(folder: Path, config, *, runner: Callable[..., Any] | None = None, ask
                 data = json.loads(answer) if isinstance(answer, str) else dict(answer)
             except ValueError:
                 match = re.search(r"\{.*\}", str(answer), re.S)
-                data = json.loads(match.group(0)) if match else {"fit": True, "reason": "no verdict", "requirements": [], "knockout": ""}
+                data = json.loads(match.group(0)) if match else {"hard_stop": False, "which": "", "requirements": []}
             tokens = sum(int(record.get(key) or 0) for key in ("input_tokens", "output_tokens", "cache_creation_input_tokens"))
-            verdict = {"fit": bool(data.get("fit")), "reason": str(data.get("reason") or "")[:300],
+            which = str(data.get("which") or data.get("knockout") or "")[:300] if data.get("hard_stop", bool(data.get("knockout"))) else ""
+            overruled, claimed = "", ""
+            if which:
+                held, why_not = quote_holds(text, str(data.get("quote") or ""), which, _degrees(config))
+                if not held:   # HQ Monday test, item 1: a stop the ad's own words do not carry is no stop
+                    claimed, which, overruled = which, "", why_not
+            # The model's answer is a hard stop or none; it never says "not a fit" (HQ 14 Dec, priority A).
+            verdict = {"fit": True, "reason": ("hard stop: " + which) if which else "no hard stop",
                        "requirements": [str(item)[:120] for item in data.get("requirements") or []][:5],
-                       "knockout": str(data.get("knockout") or "")[:300], "by": "haiku", "tokens": tokens,
-                       "cache_reads": int(record.get("cache_read_input_tokens") or 0)}
+                       "knockout": which, "knockout_en": str(data.get("which_en") or "")[:300] if which else "",
+                       "quote": str(data.get("quote") or "")[:300], "overruled": overruled, "claimed": claimed,
+                       # PASS, REVIEW (a hard stop the ad's words did not prove) or STOP (HQ 15 Dec, item 10)
+                       "decision": "stop" if which else "review" if overruled else "pass",
+                       "by": "haiku", "tokens": tokens, "cache_reads": int(record.get("cache_read_input_tokens") or 0)}
     verdict["settings"] = settings
     verdict["key"] = key
     verdict["seconds"] = round(time.perf_counter() - started, 1)
+    # Only a hard reason stops a job: a rule of her settings (a wish the ad breaks, a field or employer she avoids) or a
+    # knock-out. Everything else is let in; the chance shows how well it fits.
     verdict["skip"] = (not verdict["fit"]) or bool(verdict["knockout"])
     write_json(folder / "fit_check.json", verdict)
     try:

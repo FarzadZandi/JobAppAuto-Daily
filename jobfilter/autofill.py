@@ -87,7 +87,8 @@ def load_profile(path: str | Path) -> dict[str, str]:
     raw = yaml.safe_load(profile_path.read_text(encoding="utf-8")) or {}
     if not isinstance(raw, dict):
         raise AutofillError(f"{profile_path} must contain key: value pairs")
-    unknown = sorted(set(raw) - set(PROFILE_KEYS))
+    # Older builds wrote this metadata into the profile. It never grants confirmation.
+    unknown = sorted(set(raw) - set(PROFILE_KEYS) - {"salary_status"})
     if unknown:
         raise AutofillError(f"Unknown profile keys in {profile_path}: {', '.join(unknown)}")
     profile = {key: str(raw.get(key) or "").strip() for key in PROFILE_KEYS}
@@ -331,6 +332,8 @@ def export_autofill(
     attachment_index: str | Path | None = None,
     ats_match: bool = False,
     extension_mode: str = "full",
+    salary_docs: Path | None = None,
+    gate_config=None,
 ) -> dict[str, object]:
     """Create the PDFs of every open package and write the extension's data folder.
     ``extension_mode`` "uploads" (Track B): the extension only puts files into file fields (Claude in Chrome fills
@@ -364,6 +367,12 @@ def export_autofill(
             value = str((wording or {}).get("de") or (wording or {}).get("en") or "").strip()
             if value:
                 profile[key] = value
+    from .profilecheck import salary_confirmed
+    confirmed_salary = salary_confirmed(salary_docs or Path(profile_path).parent)
+    provisional_digits = re.sub(r"\D", "", profile.get("salary", "")) if not confirmed_salary else ""
+    if not confirmed_salary:
+        profile.pop("salary", None)
+        profile.pop("salary_expectation", None)
     destination = Path(output_dir)
     backfill = backfill_full_descriptions(destination, workbook_path, database_path) if backfill_descriptions \
         else {"full": 0, "excerpt": 0, "unchanged": 0}
@@ -417,6 +426,10 @@ def export_autofill(
         if is_legacy_manifest(manifest) or manifest.get("submission_status") not in OPEN_STATUSES:
             continue
         folder = manifest_path.parent
+        if gate_config is not None and extension_mode == "uploads":
+            from .gate import submission_allowed
+            if not submission_allowed(folder, gate_config, "fill")[0]:
+                continue
         if not (folder / str(manifest.get("selected_cv", ""))).is_file():
             continue
         selected.append((folder, manifest))
@@ -540,6 +553,9 @@ def export_autofill(
         letter_pending = (keywords_pending or (ats_match and cv_pending) or needs_hook
                           or not (folder / str(manifest.get("cover_letter") or "")).is_file()
                           or bool(review.get("letter_hold")))
+        if not letter_pending and provisional_digits:
+            draft = letter_text(folder / str(manifest["cover_letter"]))
+            letter_pending = provisional_digits in re.sub(r"\D", "", draft)
         if not cv_pdf.exists() or (not letter_pending and not letter_pdf.exists()):
             missing_pdf.append(application_id)
             continue
@@ -681,6 +697,7 @@ def export_autofill(
     payload = {
         "generated": datetime.now().isoformat(timespec="seconds"),
         "profile": profile,
+        "salary_confirmed": confirmed_salary,
         "packages": packages,
         "queue_total": max(queue_total, len(packages)) if queue_total else 0,
         "mode": "uploads" if extension_mode == "uploads" else "full",

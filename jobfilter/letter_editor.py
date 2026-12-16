@@ -152,6 +152,7 @@ def _export(config, application_id: str, *, converter: Callable[[Sequence[tuple[
         answer_bank_path=getattr(config, "answer_bank_path", None),
         cv_data_path=config.cv_data_path if getattr(config, "extended_form_filling", False) else None,
         form_agent=bool(getattr(config, "form_agent", False)),
+        gate_config=config,
         extension_mode=str(getattr(config, "extension_mode", "full") or "full"),
         attachment_index=config.attachment_index_path if getattr(config, "attachment_index", False) else None,
         ats_match=bool(getattr(config, "ats_match", False)),

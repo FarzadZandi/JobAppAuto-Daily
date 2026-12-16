@@ -201,7 +201,14 @@
   };
 
   const visible = (el) => {
-    if (el.type === 'file') return true; // upload inputs are usually hidden behind a button
+    if (el.type === 'file') {
+      // The control itself can be hidden behind its upload button, but an inactive wizard step is not a field.
+      for (let parent = el.parentElement; parent; parent = parent.parentElement) {
+        const style = getComputedStyle(parent);
+        if (parent.hidden || parent.inert || style.display === 'none' || style.visibility === 'hidden') return false;
+      }
+      return true;
+    }
     const style = getComputedStyle(el);
     if (style.display === 'none' || style.visibility === 'hidden') return false;
     const box = el.getBoundingClientRect();
@@ -720,7 +727,7 @@
           || (options.fileRules ? matchRules(options.fileRules, labels.concat([technicalText(el)]).join(' ')) : null);
         // Form agent (setting form_agent): an upload the rules do not know takes the file key of its stored mapping.
         const hit = !fileKey && options.mapped ? options.mapped(el, { kind: 'file', label: labels[0] || '' }) : null;
-        fields.push({ ...base, kind: 'file', key: fileKey || (hit && hit.key) || null, ...uploadLimits(el), manualOnly: false, multiple: el.multiple, accept: el.getAttribute('accept') || '', filled: el.files.length > 0,
+        fields.push({ ...base, kind: 'file', key: fileKey || (hit && hit.key) || null, ...uploadLimits(el), manualOnly: false, multiple: el.multiple, accept: el.getAttribute('accept') || '', filled: el.files.length > 0, selectedFiles: Array.from(el.files, (file) => file.name),
           autoFilled: el.dataset.jfManaged === '1', autoFiles: String(el.dataset.jfFiles || '').split('|').filter(Boolean),
           ...(hit ? { mapped: hit.by, mapIdentity: hit.identity } : {}) });
         continue;

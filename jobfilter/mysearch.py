@@ -165,6 +165,25 @@ def set_keys(path: Path, values: Mapping[str, Any], heading: str = "# My search 
 
 # ------------------------------------------------------------------------------------------------- the settings
 
+def _profile_questions(config) -> dict[str, Any]:
+    """Her open profile questions and her stations as the choices (HQ 14 Dec, profile enrichment)."""
+    try:
+        from . import enrichment
+        docs = Path(config.job_documents_dir)
+        return {"open": enrichment.open_questions(docs)[:40], "stations": enrichment.stations(docs)}
+    except Exception:  # noqa: BLE001
+        return {"open": [], "stations": []}
+
+
+def _library(config) -> list[dict[str, Any]]:
+    """The proposed items of her experience library, by station (HQ review P2.9)."""
+    try:
+        from .library import to_review
+        return to_review(Path(config.job_documents_dir))
+    except Exception:  # noqa: BLE001
+        return []
+
+
 def current(config) -> dict[str, Any]:
     """Everything the page shows, read from her files."""
     urls = read_urls(_urls_path(config))
@@ -183,6 +202,8 @@ def current(config) -> dict[str, Any]:
         **{key: getattr(config, key, None) for key in CONFIG_KEYS},
         "daily_token_budget": getattr(config, "daily_token_budget", 300000),
         "career_pages": list(getattr(config, "career_pages", None) or []),
+        "profile_questions": _profile_questions(config),
+        "library": _library(config),
         **{key: str(profile.get(key) or "") for key in PROFILE_KEYS},
         "options": {"travel": ["", "none", "some", "any"], "remote": ["", "yes", "no"], "field_sales": ["", "yes", "no"],
                     "staffing_agencies": ["yes", "no"], "seniority": list(LEVELS), "language": list(LANGUAGE_LEVELS),
@@ -332,6 +353,12 @@ def rule(config, title: str, employer: str, ad: str, family: str, stations: str)
         from .fitgate import is_agency
         if is_agency(employer, ad, getattr(config, "staffing_agency_names", None) or ()):
             return "a staffing agency; you chose no staffing agencies"
+    formats = [str(name) for name in getattr(config, "application_formats", ()) or ()]
+    if formats and all(name.startswith("vollzeit") for name in formats):
+        from .scoring import part_time_only
+        hours = part_time_only(ad)
+        if hours:   # D3 (Farzad, 14 Dec 23:20): part-time under 35 hours stays out
+            return f"part-time only (\u201e{hours}\u201c); you look for full-time"
     own = str(getattr(config, "seniority", "") or "")
     level = title_level(title)
     if own in LEVELS and level and LEVELS.index(level) > LEVELS.index(own) and not re.search(

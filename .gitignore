@@ -33,3 +33,6 @@ Open points.md
 Report for HQ - *.md
 imports/manual_results.json
 imports/manual_drafts.json
+_migration/
+_modeltest/
+_strategies_test/

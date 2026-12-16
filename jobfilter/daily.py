@@ -29,7 +29,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 from datetime import date
-from typing import Any, Callable, Mapping
+from typing import Any, Callable, Mapping, Sequence
 
 LIMITS = {"start": 90.0, "prepare": 3600.0, "letter": 900.0, "fill": 150.0, "send": 120.0, "run": 4 * 3600.0}
 POLL = 2.0
@@ -210,7 +210,8 @@ def sort_package(application_id: str, info: dict[str, Any]) -> tuple[str, str]:
         return _sort_claude_form(info, result)
     form = info.get("form_state") or {}
     if not form:
-        return "for_her", str(info.get("fill_problem") or "the form was not filled (no answer from the extension)")
+        return "for_her", str(info.get("gate") or info.get("fill_problem")
+                              or "the form was not filled (no answer from the extension)")
     reason = str(form.get("reason") or "")
     found = blocker(reason)
     if int(form.get("consent") or 0):
@@ -247,6 +248,23 @@ def _sort_claude_form(info: dict[str, Any], result: dict[str, Any]) -> tuple[str
 SEARCH = re.compile(r"detail pages considered=(\d+).*?dropped=(\d+), PRIORITY=(\d+), REVIEW=(\d+).*?elapsed=([\d.]+)s")
 
 
+def gated(folder: Path, ids: list[str], config, extras: dict[str, dict], stage: str) -> list[str]:
+    """HQ 15 Dec, item 1: the ids that pass submission_allowed at this stage; the others go to FOR HER with the
+    reason (extras "gate")."""
+    from .gate import submission_allowed
+    dirs = _package_dirs(folder)
+    allowed = []
+    for application_id in ids:
+        if application_id not in dirs:
+            continue
+        ok, why = submission_allowed(dirs[application_id], config, stage)
+        if ok:
+            allowed.append(application_id)
+        else:
+            extras.setdefault(application_id, {})["gate"] = why
+    return allowed
+
+
 def qualities(folder: Path, ids: list[str], config, extras: dict[str, dict], daily: "Run") -> dict[str, dict]:
     """The quality record of every written application (no model); under 8 of 10 the job is not READY."""
     from . import chance, quality
@@ -267,7 +285,12 @@ def qualities(folder: Path, ids: list[str], config, extras: dict[str, dict], dai
         if record:
             records[application_id] = record
             extras.setdefault(application_id, {})["quality"] = {"ok": record["ok"], "line": record["line"],
-                                                                "score": record["score"]}
+                                                                "score": record["score"],
+                                                                "needs_her": record.get("needs_her") or [],
+                                                                "coverage": record.get("coverage") or {},
+                                                                "numbers": record.get("numbers") or {},
+                                                                "blocked": bool(record.get("blocked")),
+                                                                "severity": record.get("severity") or {}}
     return records
 
 
@@ -295,39 +318,80 @@ def _running(folder: Path) -> Path:
     return _daily_dir(folder) / "running.json"
 
 
-def run_going(folder: Path) -> bool:
-    """A daily run of this folder is going (its process is alive and within the run's time limit)."""
-    from .osutil import process_alive
+def _held(folder: Path) -> dict[str, Any]:
     try:
         held = json.loads(_running(folder).read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return False
-    started = float(held.get("at") or 0)
-    return bool(held) and process_alive(int(held.get("pid") or 0)) and time.time() - started < LIMITS["run"] + 600
+        return {}
+    return held if isinstance(held, dict) else {}
+
+
+def run_going(folder: Path) -> bool:
+    """A daily run of this folder is going: its process is alive. An alive process is never treated as finished
+    because a time limit passed (Codex review 3, P0-1)."""
+    from .osutil import process_alive
+    held = _held(folder)
+    return bool(held) and process_alive(int(held.get("pid") or 0))
 
 
 def hold_run(folder: Path) -> str:
-    """"" and the run is ours; else why not: a run that is still going is never started twice."""
+    """"" and the run is ours; else why not. The lock is taken atomically (the file is created only if it does not
+    exist), so two starts at the same moment cannot both run; a lock whose process has ended is taken over."""
     from .osutil import process_alive
     path = _running(folder)
-    try:
-        held = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        held = {}
-    started = float(held.get("at") or 0)
-    if held and process_alive(int(held.get("pid") or 0)) and time.time() - started < LIMITS["run"] + 600:
-        return f"a run is still going (since {time.strftime('%H:%M', time.localtime(started))})"
-    path.write_text(json.dumps({"pid": os.getpid(), "at": time.time()}), encoding="utf-8")
-    return ""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    for _ in range(2):
+        try:
+            handle = os.open(str(path), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        except FileExistsError:
+            held = _held(folder)
+            if not held:
+                # Created a moment ago and not written yet (another start at the same moment): busy, unless the
+                # empty file is old (a start that died between creating and writing it).
+                try:
+                    young = time.time() - path.stat().st_mtime < 30
+                except OSError:
+                    continue
+                if young:
+                    return "a run is starting at this moment"
+            elif process_alive(int(held.get("pid") or 0)):
+                started = float(held.get("at") or 0)
+                return f"a run is still going (since {time.strftime('%H:%M', time.localtime(started))})"
+            # The process of that lock has ended: take the lock away by renaming it (only one start can), and give
+            # it back if what was renamed is a newer lock than the one read.
+            aside = path.with_name(f"running.stale.{os.getpid()}.{time.time_ns()}.json")
+            try:
+                os.rename(str(path), str(aside))
+            except OSError:
+                return "a run is starting at this moment"
+            try:
+                moved = json.loads(aside.read_text(encoding="utf-8") or "{}")
+            except (OSError, ValueError):
+                moved = {}
+            if moved != held:
+                try:
+                    os.link(str(aside), str(path))   # fails if a lock exists again; either way someone holds it
+                except OSError:
+                    pass
+                return "a run is starting at this moment"
+            try:
+                aside.unlink()
+            except OSError:
+                pass
+            continue
+        with os.fdopen(handle, "w", encoding="utf-8") as stream:
+            stream.write(json.dumps({"pid": os.getpid(), "at": time.time()}))
+        return ""
+    return "a run lock cannot be taken"
 
 
 def release_run(folder: Path) -> None:
-    try:
-        held = json.loads(_running(folder).read_text(encoding="utf-8"))
-        if int(held.get("pid") or 0) == os.getpid():
+    held = _held(folder)
+    if int(held.get("pid") or 0) == os.getpid():
+        try:
             _running(folder).unlink()
-    except (OSError, ValueError):
-        pass
+        except OSError:
+            pass
 
 
 _LEGAL = re.compile(r"\b(?:gmbh|ag|se|kg|kgaa|ohg|ug|co|mbh|e\.?\s?v|holding|group|gruppe|deutschland|germany)\b\.?",
@@ -474,6 +538,83 @@ def carried(folder: Path) -> list[str]:
 def set_carried(folder: Path, ids: list[str]) -> None:
     from .agentwriter import write_json
     write_json(_carry_path(folder), sorted(set(ids)))
+
+
+QUEUE = "queue.json"
+OPEN_STATES = {"eligible, waiting", "waiting: one job per employer a day", "waiting: not checked yet",
+               "prepared, letter when she starts it", "waiting: plan limit"}
+
+
+def reconcile(folder: Path, ids: Sequence[str], extras: Mapping[str, Mapping[str, Any]], order: Sequence[str],
+              written: Sequence[str], search: Mapping[str, Any] | None = None, checked: Sequence[str] = ()) -> dict[str, Any]:
+    """HQ review P1.6: every job of the run has a traceable state, kept across runs in out/daily/queue.json; an
+    eligible job that waits (another job at its employer first, the daily limits, the plan limit) keeps its place
+    and is taken up again by the next run (it stays an open package, see prepare). Returns the counts: found,
+    duplicates, hard stops by reason, below the cut, eligible, prepared today, waiting."""
+    from .agentwriter import write_json
+    path = _daily_dir(folder) / QUEUE
+    try:
+        queue = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        queue = {}
+    now = time.strftime("%Y-%m-%dT%H:%M:%S")
+    hard: dict[str, int] = {}
+    counts = {"found": len(ids), "duplicates": 0, "hard_stops": 0, "below_cut": 0, "eligible": 0,
+              "prepared_today": 0, "waiting": 0, "not_checked": 0}
+    eligible = set(order)
+    for key in ids:
+        extra = extras.get(key) or {}
+        why = str(extra.get("not_today") or extra.get("next") or "")
+        if key in written:
+            state = "prepared today"
+        elif extra.get("not_today") and why.startswith("weak match"):
+            state = "below the cut: " + why
+            counts["below_cut"] += 1
+        elif extra.get("not_today"):
+            state = "hard stop: " + why
+            reason = why.split(":", 1)[-1].strip()[:60] or "other"
+            hard[reason] = hard.get(reason, 0) + 1
+            counts["hard_stops"] += 1
+        elif "employer" in why:
+            state = "waiting: one job per employer a day"
+            counts["duplicates"] += 1
+            eligible.add(key)
+        elif extra.get("carry"):
+            state = "waiting: plan limit"
+            eligible.add(key)
+        elif "prepared; letter" in why:
+            state = "prepared, letter when she starts it"
+            eligible.add(key)
+        elif key in eligible:
+            state = "eligible, waiting"
+        elif checked and key not in checked:
+            state = "waiting: not checked yet"
+            counts["not_checked"] += 1
+        else:
+            state = "eligible, waiting"
+            eligible.add(key)
+        old = queue.get(key) or {}
+        queue[key] = {"state": state, "since": old.get("since") if old.get("state") == state else now,
+                      "first_seen": old.get("first_seen") or now, "last_run": now}
+    counts["eligible"] = len(eligible)
+    counts["prepared_today"] = sum(1 for key in ids if key in written)
+    counts["waiting"] = sum(1 for key in eligible if key not in written)
+    counts["hard_stops_by_reason"] = dict(sorted(hard.items(), key=lambda item: -item[1]))
+    counts["search_skipped"] = int((search or {}).get("skipped") or 0)
+    counts["open_in_queue"] = sum(1 for item in queue.values() if item.get("state") in OPEN_STATES)
+    write_json(path, queue)
+    return counts
+
+
+def reconcile_line(counts: Mapping[str, Any]) -> str:
+    if not counts:
+        return ""
+    reasons = ", ".join(f"{reason} {number}" for reason, number in list((counts.get("hard_stops_by_reason") or {}).items())[:4])
+    return (f"Reconciliation: found {counts.get('found', 0)}, one-per-employer duplicates {counts.get('duplicates', 0)}, "
+            f"hard stops {counts.get('hard_stops', 0)}" + (f" ({reasons})" if reasons else "") +
+            f", below the cut {counts.get('below_cut', 0)}, not checked yet {counts.get('not_checked', 0)}, "
+            f"eligible {counts.get('eligible', 0)}, prepared today {counts.get('prepared_today', 0)}, waiting "
+            f"{counts.get('waiting', 0)} (open in the queue: {counts.get('open_in_queue', 0)}).")
 
 
 def averages(folder: Path) -> dict[str, int]:
@@ -671,8 +812,8 @@ class Run:
         for position, application_id in enumerate(ids):
             if need is not None and enough >= need:
                 left = [key for key in ids[position:] if not (packages.get(key) or {}).get("manual")]
-                for key in left:
-                    extras.setdefault(key, {})["unlisted"] = True
+                for key in left:   # HQ 15 Dec, item 10: never unlisted; it waits for the check under Next
+                    extras.setdefault(key, {})["next"] = "waits for the check (this run had enough good jobs)"
                 if left:
                     self.note(f"{len(left)} job(s) not checked: this run has enough good jobs; they wait for the next run")
                     break
@@ -680,6 +821,7 @@ class Run:
             folder = dirs.get(application_id)
             if folder is None:
                 continue
+            self.checked = getattr(self, "checked", set()) | {application_id}
             if info.get("fit_override"):
                 passed.append(application_id)
                 continue
@@ -702,6 +844,11 @@ class Run:
                     passed.append(application_id)
                     continue
                 extras[application_id] = {"not_today": why}
+                continue
+            if verdict.get("decision") == "review" and not info.get("manual"):
+                # HQ 15 Dec, item 10: a hard stop the check could not prove is REVIEW: visible, not written alone.
+                extras[application_id] = {"next": "review: " + str(verdict.get("overruled") or "an unproven hard stop")
+                                                  + "; Write and fill now if it fits you"}
                 continue
             if verdict.get("requirements"):
                 try:
@@ -774,6 +921,14 @@ class Run:
                     write_json(folder / ("form_result.json" if mode == "fill" else "send_result.json"), result)
                 extras.setdefault(application_id, {})["form_result"] = result
                 continue
+            if mode == "send":   # review 3 P1-B: the send session compares the page with what the fill saw
+                filled = _package_dirs(self.folder).get(application_id)
+                try:
+                    seen = json.loads((filled / "form_result.json").read_text(encoding="utf-8")).get("required_seen")
+                except Exception:  # noqa: BLE001 - no record: the session reads the page as it is
+                    seen = None
+                if seen:
+                    data["required_seen"] = list(seen)
             forms.append(data)
         if not forms:
             return {}
@@ -793,6 +948,25 @@ class Run:
                 result = formfill.merge(result, formfill.uploads_since(folder, since))
                 sent_files = next((item.get("files") or {} for item in forms if str(item.get("id")) == application_id), {})
                 result["files"] = formfill.per_file(sent_files, result)
+                try:   # every answered question with its source, for the same question later (HQ 14 Dec, C.10)
+                    from . import formquestions
+                    unexplained = formquestions.summary([result])["empty_without_reason"]
+                    if unexplained:
+                        # A required field left empty without a reason: listed as waiting for her, with that said.
+                        result.setdefault("questions", [])
+                        result["questions"] += [{"label": label, "required": True, "status": "waiting", "answer": "",
+                                                 "source": "", "why": "left empty by the form session without a reason"}
+                                                for label in unexplained]
+                    entry = next((item for item in forms if str(item.get("id")) == application_id), {})
+                    wrong = formquestions.source_check(result, entry)   # review 3 P1-B: answers against sources
+                    if wrong:
+                        self.note(f"form {application_id}: answer not found in its source for " + ", ".join(wrong[:4]))
+                    open_now = formquestions.check_record(result)   # HQ review P1.7: required controls read again
+                    if open_now:
+                        self.note(f"form {application_id}: no answer record for " + ", ".join(open_now[:4]))
+                    formquestions.remember(self.folder, application_id, result.get("questions") or [])
+                except Exception as error:  # noqa: BLE001
+                    self.note(f"form answers {application_id}: {str(error)[:120]}")
                 write_json(folder / ("form_result.json" if mode == "fill" else "send_result.json"), result)
                 if mode == "fill":
                     from . import quality
@@ -856,6 +1030,36 @@ def usage(folder: Path, ids: list[str], since: str = "") -> dict[str, int]:
     return total
 
 
+def salary_note(config) -> str:
+    """"" when her salary is confirmed (or she gave none), else the line for the phone question."""
+    from .profilecheck import _yaml, salary_confirmed
+    docs = Path(config.job_documents_dir)
+    profile = _yaml(Path(getattr(config, "applicant_profile_path", docs / "bewerberprofil.yaml")))
+    bank_path = getattr(config, "answer_bank_path", None)
+    facts = _yaml(Path(bank_path) if bank_path else docs / "antworten.yaml").get("facts") or {}
+    wording = facts.get("salary") if isinstance(facts, dict) else None
+    bank_value = (wording.get("de") or wording.get("en")) if isinstance(wording, dict) else ""
+    salary = str(bank_value or profile.get("salary") or profile.get("salary_expectation") or "").strip()
+    if not salary or salary_confirmed(docs):
+        return ""
+    return f"The salary in the letters and forms ({salary}) is provisional until you confirm it."
+
+
+SHOWN = "shown_not_today.json"
+
+
+def shown_not_today(folder: Path) -> set[str]:
+    try:
+        return set(json.loads((_daily_dir(folder) / SHOWN).read_text(encoding="utf-8")))
+    except (OSError, ValueError, TypeError):
+        return set()
+
+
+def save_shown_not_today(folder: Path, shown: set[str]) -> None:
+    from .agentwriter import write_json
+    write_json(_daily_dir(folder) / SHOWN, sorted(shown))
+
+
 def lists_of(ids: list[str], packages: dict[str, dict], extras: dict[str, dict]) -> dict[str, list]:
     lists: dict[str, list] = {name: [] for name in LISTS}
     for application_id in ids:
@@ -872,14 +1076,30 @@ def lists_of(ids: list[str], packages: dict[str, dict], extras: dict[str, dict])
         else:
             name, why = sort_package(application_id, info)
         record = info.get("quality") or {}
-        if name == "ready" and record and not record.get("ok"):
+        if info.get("gate") and name == "ready":
+            name, why = "for_her", "not ready: " + str(info["gate"])   # HQ 15 Dec, item 1 (submission_allowed)
+        elif info.get("gate") and record.get("blocked") and name in {"failed", "for_her"}:
+            why = str(info["gate"])
+        elif record.get("blocked") and name in {"ready", "for_her"}:
+            # HQ review P0.4: a critical failure blocks the job whatever its score and is shown first.
+            name, why = "for_her", "blocked: " + str(record.get("line") or "")
+        elif name == "ready" and record and not record.get("ok"):
             name, why = "for_her", "quality: " + str(record.get("line") or "")
+        elif name == "ready" and record.get("needs_her"):
+            # HQ 14 Dec (B.7): a term she has is still in neither the CV nor the letter after the repair passes.
+            name, why = "for_her", "needs her: " + ", ".join(record["needs_her"][:4]) + " not in the CV or the letter"
         if not name:
             continue
         entry = {"id": application_id, "employer": info.get("employer"), "title": info.get("title"),
                  "letter": info.get("letter") or "", "url": info.get("url") or "", "why": why}
         if (info.get("quality") or {}).get("line"):
             entry["quality"] = info["quality"]["line"]
+        if (info.get("quality") or {}).get("numbers"):
+            from .quality import numbers_line
+            entry["coverage"] = numbers_line(info["quality"]["numbers"])   # HQ review P0.2: numerator/denominator
+        elif (info.get("quality") or {}).get("coverage"):
+            from .quality import coverage_line
+            entry["coverage"] = coverage_line(info["quality"]["coverage"])
         if info.get("chosen"):
             entry["chosen"] = str(info["chosen"])
         for key in ("draft", "browser_help", "confirmation", "chance"):
@@ -889,6 +1109,7 @@ def lists_of(ids: list[str], packages: dict[str, dict], extras: dict[str, dict])
     for name in LISTS:   # best first; under FOR HER the e-mails she only opens and sends come first (HQ 13 Dec late)
         lists[name].sort(key=lambda item: (not str(item.get("why") or "").startswith("e-mail ready"),
                                            -(item.get("chance") if isinstance(item.get("chance"), (int, float)) else 0)))
+    lists["for_her"].sort(key=lambda entry: not str(entry.get("why") or "").startswith("blocked:"))
     return lists
 
 
@@ -982,10 +1203,16 @@ def headline(summary: dict[str, Any]) -> list[str]:
                      f"{auto} were prepared completely, the rest wait under \u201eNext\u201c.")
     elif summary.get("time"):
         lines.append("No new job today.")
+    asked = summary.get("form_questions") or {}
+    if asked.get("seen"):
+        lines.append(f"Form questions: {asked['seen']} seen, {asked['answered']} answered, {len(asked.get('waiting') or [])} "
+                     "waiting for you (each with its reason in the job's form result).")
     budget = summary.get("budget") or {}
     if budget:
         lines.append(f"Token budget reached ({int(budget.get('used') or 0):,} of {int(budget.get('budget') or 0):,}): "
                      "no new job was prepared after that; the good jobs left wait for the next run.")
+    if summary.get("reconciliation"):
+        lines.append(reconcile_line(summary["reconciliation"]))
     if emails_line(summary):
         lines.append(emails_line(summary).capitalize() + " (they are listed first under FOR HER; the app never sends e-mail).")
     return lines
@@ -1007,6 +1234,8 @@ def _entry(item: dict[str, Any]) -> str:
         parts.append("quality: " + str(item["quality"]))
     if item.get("confirmation"):
         parts.append(f"confirmation: \u201e{item['confirmation']}\u201c")
+    if item.get("coverage"):
+        parts.append(str(item["coverage"]))   # HQ 14 Dec 15:20: her terms and all of the ad's, CV and letter apart
     return "- " + " \u00b7 ".join(parts)
 
 
@@ -1111,6 +1340,7 @@ def _run(folder: Path, client: Client, jobs: int, config=None, **kwargs) -> dict
     daily = Run(folder, client, **kwargs)
     daily.search, daily.search_minutes, daily.fresh = {}, 0.0, set()
     daily.budget = {}
+    daily.questions = {}
     since = time.strftime("%Y-%m-%dT%H:%M:%S")
     claude_forms = config is not None and str(getattr(config, "form_filler", "extension")) == "claude"
     auto_count = int(getattr(config, "daily_auto", jobs)) if config is not None else jobs
@@ -1139,17 +1369,21 @@ def _run(folder: Path, client: Client, jobs: int, config=None, **kwargs) -> dict
             info = packages.get(key) or {}
             score = info.get("chance")
             return (0 if info.get("manual") else 1, -(score if isinstance(score, (int, float)) else 0))
-        taken, ordered = employers_today(folder), []
+        taken, ordered, second = employers_today(folder), [], []
         for key in sorted(ids, key=before):
             name = employer_key((packages.get(key) or {}).get("employer"))
             if name and name in taken and not (packages.get(key) or {}).get("manual"):
-                extras[key] = {"next": "another job at this employer goes first today; this one waits for tomorrow"}
+                second.append(key)
                 continue
             if name:
                 taken.add(name)
             ordered.append(key)
         reserve = max(2, auto_count // 4)   # a writer knock-out gives its place to the next good job
         good = daily.check(ordered, config, packages, extras, need=auto_count + reserve, floor=floor)
+        # HQ Monday test, item 6c: a second job of an employer is checked too and waits only when it passed.
+        for key in daily.check(second, config, packages, extras, need=len(second), floor=floor) if second else []:
+            extras[key] = {"next": "passed the check; another job at this employer goes first today, this one waits "
+                                   "for tomorrow"}
     else:
         good = list(ids)
     try:
@@ -1188,12 +1422,25 @@ def _run(folder: Path, client: Client, jobs: int, config=None, **kwargs) -> dict
     # Lists stay short: a job left out is listed in the run that first judged it; the open jobs of earlier runs beyond
     # the best ones wait unlisted and compete again next run.
     listed = set(auto) | set(manual)
+    # HQ Monday test, item 6: a job left out appears once under "Not for you today" (with "Apply anyway"), also when
+    # it was prepared in an earlier run; a job that passed the check and waits for a place is listed under Next, best
+    # chance first; a job of an employer that already had one today is listed after its check.
+    shown = shown_not_today(folder)
+    for application_id in order:
+        if application_id not in listed and not extras.get(application_id, {}).get("next"):
+            score = (packages.get(application_id) or {}).get("chance")
+            extras[application_id] = {"next": "passed the check; waits for a free place"
+                                              + (f" (chance {int(score)})" if isinstance(score, (int, float)) else "")}
     for application_id in ids:
         if application_id in listed:
             continue
-        left_out = "not_today" in extras.get(application_id, {}) or "employer" in str(extras.get(application_id, {}).get("next") or "")
-        if not (left_out and (application_id in daily.fresh or not daily.fresh)):
-            extras.setdefault(application_id, {})["unlisted"] = True
+        extra = extras.get(application_id, {})
+        # HQ 15 Dec, item 10 (review 2 P1-A, review 3 P1-9): every job is in exactly one visible list, every run.
+        if "not_today" in extra:
+            shown.add(application_id)
+        elif not extra.get("next"):
+            extras.setdefault(application_id, {})["next"] = "waits for the check"
+    save_shown_not_today(folder, shown)
     averages_ = averages(folder)
     estimate = len(auto) * (averages_["letter"] + (averages_["form"] if claude_forms else 0)) \
         + (averages_["form_start"] if claude_forms and auto else 0)
@@ -1245,17 +1492,29 @@ def _run(folder: Path, client: Client, jobs: int, config=None, **kwargs) -> dict
                 extras[application_id] = {"carry": True}
         manual = [key for key in queue if key not in carry_now][:max(prepare_count - auto_count, 0)]
         for application_id in [key for key in queue if key not in manual and key not in carry_now]:
-            extras.setdefault(application_id, {})["unlisted"] = True
+            # HQ Monday test, item 6b: a job that passed the check and waits is listed under Next, never hidden.
+            score = (packages.get(application_id) or {}).get("chance")
+            extras[application_id] = {"next": "passed the check; waits for a free place"
+                                              + (f" (chance {int(score)})" if isinstance(score, (int, float)) else "")}
         for application_id in manual:
             extras[application_id] = {"next": "prepared; letter and form when you start it"}
         auto = tried
-        results = daily.forms(written, config, extras) if written else {}
+        # HQ 15 Dec, item 1: one gate before uploads (a current quality record, no critical failure, attachments)
+        qualities(folder, written, config, extras, daily)
+        fillable = gated(folder, written, config, extras, "fill")
+        results = daily.forms(fillable, config, extras) if fillable else {}
+        try:
+            from . import formquestions
+            daily.questions = formquestions.summary(results.values())
+        except Exception:  # noqa: BLE001
+            pass
         out = [result for result in results.values() if result.get("stopped_at") == "unavailable" and is_signed_out(result.get("why"))]
         if out:
             raise SignedOut(str(out[0].get("why")))
         if any(result.get("stopped_at") == "limit" for result in results.values()):
             daily.note("plan limit reached in the forms: the rest waits for the next run")
         records = qualities(folder, written, config, extras, daily)
+        gated(folder, fillable, config, extras, "ready")   # before READY: the form and its answers verified
         reading = quality_reading(folder, records, config, daily)
     else:
         try:
@@ -1263,9 +1522,17 @@ def _run(folder: Path, client: Client, jobs: int, config=None, **kwargs) -> dict
         except DailyError as error:
             daily.note(f"forms: {error}")
             connected = False
-        writable = daily.forms_first(auto, extras, connected)
-        daily.letters(writable)
-        daily.forms_again(writable, extras, connected)
+        from .gate import gated_extension
+        if gated_extension(config):
+            daily.letters(auto)
+            qualities(folder, auto, config, extras, daily)
+            fillable = gated(folder, auto, config, extras, "fill")
+            daily.forms_again(fillable, extras, connected)
+            gated(folder, fillable, config, extras, "ready")
+        else:
+            writable = daily.forms_first(auto, extras, connected)
+            daily.letters(writable)
+            daily.forms_again(writable, extras, connected)
     set_carried(folder, [key for key in carried(folder) if key not in auto] + carry_now)
     everyone = list(dict.fromkeys(ids))
     try:
@@ -1284,7 +1551,22 @@ def _run(folder: Path, client: Client, jobs: int, config=None, **kwargs) -> dict
                "quality": quality_summary(records), "reading": reading, "tokens": usage(folder, everyone, since),
                "search": {**daily.search, "run_minutes": daily.search_minutes}, "good": len(order),
                "auto": len(auto), "estimate": estimate, "log": daily.log, "budget": daily.budget,
+               "form_questions": daily.questions,
                "seconds": round(daily.clock() - daily.started, 1)}
+    try:
+        summary["salary_note"] = salary_note(config) if config is not None else ""
+    except Exception:  # noqa: BLE001
+        summary["salary_note"] = ""
+    try:   # HQ review P1.6: every job's state, and the counts that add up
+        summary["reconciliation"] = reconcile(folder, ids, extras, order, written if claude_forms else auto,
+                                              daily.search, checked=sorted(getattr(daily, "checked", set())))
+    except Exception as error:  # noqa: BLE001 - the counts wait for the next run
+        daily.note(f"reconciliation: {error}")
+    try:   # Skills the market asks for (HQ 14 Dec 18:30, item 4): no tokens
+        from . import marketskills
+        summary["market_skills"] = marketskills.after_run(folder, config)
+    except Exception as error:  # noqa: BLE001 - the list waits for the next run
+        daily.note(f"market skills: {error}")
     save(folder, summary)
     return summary
 
@@ -1305,11 +1587,21 @@ def send(folder: Path, client: Client, ids: list[str] | str, config, daily: "Run
     ids = [ids] if isinstance(ids, str) else list(ids)
     daily = daily or Run(folder, client)
     extras: dict[str, dict] = {}
-    results = daily.forms(ids, config, extras, mode="send")
+    # HQ 15 Dec, item 1: the gate before Send; item 2: nothing is submitted while auto_send is off.
+    if not getattr(config, "auto_send", False):
+        for application_id in ids:
+            extras.setdefault(application_id, {})["gate"] = "approved, send it yourself (auto_send is off)"
+        allowed: list[str] = []
+    else:
+        allowed = gated(folder, ids, config, extras, "send")
+    results = daily.forms(allowed, config, extras, mode="send") if allowed else {}
     recorded = []
     for application_id in ids:
         result = results.get(application_id)
-        if result is None:
+        if extras.get(application_id, {}).get("gate"):
+            body = {"id": application_id, "ok": False, "reason": str(extras[application_id]["gate"]),
+                    "approved": True}
+        elif result is None:
             reason = ("an e-mail job: open the draft and send it yourself" if "draft" in extras.get(application_id, {})
                       else str((extras.get(application_id, {}).get("form_result") or {}).get("why") or "the form could not be opened"))
             body = {"id": application_id, "ok": False, "reason": reason}
@@ -1340,7 +1632,11 @@ def one(folder: Path, client: Client, ids: list[str], config, **kwargs) -> dict[
         if str((daily.one(application_id).get("letter_state") or {}).get("state") or "") in {"ready", ""}:
             written.append(application_id)
     if written:
-        daily.forms(written, config, extras)
+        qualities(folder, written, config, extras, daily)
+        fillable = gated(folder, written, config, extras, "fill")   # HQ 15 Dec, item 1
+        if fillable:
+            daily.forms(fillable, config, extras)
+            gated(folder, fillable, config, extras, "ready")
     summary = latest(folder)
     if not summary:
         return {"error": "no daily run yet"}
@@ -1381,7 +1677,9 @@ def answer(folder: Path, client: Client, words: list[str], config=None, **kwargs
         except DailyError as error:
             daily.note(f"answer {item['id']}: {error}")
             continue
-        if choice == "yes" and not given.get("again") and config is not None \
+        if choice == "yes" and not given.get("again") and not getattr(config, "auto_send", False):
+            daily.note(f"{item['id']}: approved, send it yourself (auto_send is off)")   # HQ 15 Dec, item 2
+        elif choice == "yes" and not given.get("again") and config is not None \
                 and str(getattr(config, "form_filler", "extension")) == "claude":
             to_send.append(item["id"])
         elif choice == "yes" and not given.get("again"):
@@ -1416,7 +1714,9 @@ def brief(summary: dict[str, Any]) -> dict[str, Any]:
             "next": len(summary.get("next") or []), "not_today": len(summary.get("not_today") or []),
             "counts": headline(summary),
             "browser_help": [line(item) for item in summary.get("for_her") or [] if item.get("browser_help")],
-            "tokens": summary.get("tokens"), "problems": (summary.get("log") or [])[-5:]}
+            "tokens": summary.get("tokens"), "problems": (summary.get("log") or [])[-5:],
+            # HQ Monday test, item 11d: a salary she has not confirmed is named provisional in the phone question.
+            "salary_note": summary.get("salary_note") or ""}
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -1,0 +1,209 @@
+"""One classifier for every occurrence of an ad term in the CV or the letter (HQ review 14 Dec 21:00, P0.3).
+
+Every check of the quality record, every repair decision and every report asks this module, so they cannot differ.
+Each place a term stands is exactly one of:
+
+- exact_experience: the ad's own wording, written as her experience, and the frozen table allows it;
+- synonym_experience: another wording of the same term (the canonical name, or most of a multi-word term's words),
+  written as her experience, and the table allows it;
+- transferable: written as transferable or comparable experience ("übertragbar", "vergleichbar");
+- future_intention: what she wants to learn or take on;
+- explicit_gap: a sentence that says she does not have it;
+- requirement_or_title: the employer's requirement or the job title (the sentence about the job she applies for);
+- unsupported_claim: written as her experience although the frozen table does not allow it;
+- absent: not there.
+
+Only the first two count as coverage. Terms are found on word boundaries: a short term (SAP, CRM, PR, BI, Excel) is
+found only as its own word, never inside another word; a longer single word is also found at the start of a German
+compound ("Englisch" in "Englischkenntnisse"). No model.
+"""
+from __future__ import annotations
+
+import re
+from typing import Any, Iterable, Mapping, Sequence
+
+CLASSES = ("exact_experience", "synonym_experience", "transferable", "future_intention", "explicit_gap",
+           "requirement_or_title", "unsupported_claim", "absent")
+COVERED = {"exact_experience", "synonym_experience"}
+ALLOWED_CLASSES = {"documented", "confirmed"}
+GAP = re.compile(r"\b(nicht vorweisen|bisher nicht|noch nicht|noch keine|keine (?:Erfahrung|Kenntnisse|Praxis)|"
+                 r"fehlt mir|fehlen mir|nicht über)\b", re.I)
+LEARN = re.compile(r"\b(lernen|lerne|einarbeiten|einzuarbeiten|vertiefen|aneignen|anzueignen|kennenlernen|aufbauen|"
+                   r"weiterentwickeln|erweitern|ausbauen|m(?:ö|oe)chte|w(?:ü|ue)rde gern|bereit|motiviert|"
+                   r"freue mich darauf|Interesse|einbringen|einzubringen)\b", re.I)
+TRANSFER = re.compile(r"\b(übertrag\w*|uebertrag\w*|vergleichbar\w*|ähnlich\w*|aehnlich\w*)\b", re.I)
+REQUIREMENT = re.compile(r"\b(bewerbe|Bewerbung|Stelle|Position|Sie suchen|suchen Sie|Ihre Anforderung\w*|"
+                         r"Ihrer Anzeige|Ihre Anzeige|ausgeschrieben\w*|gefordert\w*|verlangt\w*|wünschen Sie)\b")
+BASIC = re.compile(r"\b(Grundkenntnisse\w*|Basiskenntnisse\w*|grundlegende\w*|Grundlagen)\b", re.I)
+SHORT = 6   # a term of fewer letters (SAP, CRM, PR, BI, Excel) is only found as its own word
+
+
+def fold(text: object) -> str:
+    value = str(text or "").casefold()
+    for old, new in (("ä", "ae"), ("ö", "oe"), ("ü", "ue"), ("ß", "ss")):
+        value = value.replace(old, new)
+    return " ".join(re.sub(r"[‐-―\-/_]+", " ", value).split())
+
+
+def _pattern(term: str) -> re.Pattern | None:
+    wanted = fold(term)
+    if not wanted:
+        return None
+    body = r"\s*".join(re.escape(part) for part in wanted.split())
+    if wanted == "anfragen":
+        body = r"(?:kunden)?anfragen"
+    # Compounds only for a single word of at least SHORT letters ("Englisch" in "Englischkenntnisse").
+    # Qualität by itself is not a claim about quality when it only prefixes
+    # a distinct activity such as Qualitätsprüfungen or Qualitätsmanagement.
+    tail = r"\w*" if " " not in wanted and len(wanted) >= SHORT and wanted != "qualitaet" else ""
+    return re.compile(rf"(?<![\w+#.]){body}{tail}(?![\w+#])")
+
+
+def exact(term: object, text: object) -> bool:
+    """The ad's own wording stands in the text, on word boundaries."""
+    pattern = _pattern(str(term or ""))
+    return bool(pattern and pattern.search(fold(text)))
+
+
+def _content_words(text: object) -> list[str]:
+    from .quality import STOP
+    return [word for word in re.findall(r"[a-z0-9][a-z0-9+#]*", fold(text)) if len(word) >= 4 and word not in STOP]
+
+
+def synonym(row: Mapping[str, Any], text: object) -> bool:
+    """Another wording of the term: its canonical name or listed synonyms on word boundaries, or, for a term of
+    two content words or more, most of them (each on word boundaries or at the start of a compound)."""
+    for other in [row.get("canonical"), *(row.get("synonyms") or [])]:
+        if other and fold(other) != fold(row.get("term")) and exact(other, text):
+            return True
+    wanted = _content_words(row.get("term"))
+    if len(wanted) < 2:
+        return False
+    folded = fold(text)
+
+    def there(word: str) -> bool:
+        return bool(re.search(rf"(?<!\w){re.escape(word[:max(SHORT, len(word) - 3)])}", folded))
+    # HQ 15 Dec, item 11 (review 3 P1-8): a combined requirement is split into atomic rows (reqtable.split), so one
+    # component never earns the whole; a multi-word term needs all of its content words.
+    return all(there(word) for word in wanted)
+
+
+def allowed(row: Mapping[str, Any]) -> str:
+    """What the frozen table allows: "experience", "basic" (only as basic knowledge) or "" (never as experience)."""
+    if str(row.get("class") or "") not in ALLOWED_CLASSES:   # no class: never documented by default (item 5)
+        return ""
+    if row.get("may_claim_qualification") is False:
+        return "actual_qualification"
+    status = str(row.get("status") or "")
+    return "experience" if status == "she has it" else "basic" if status == "partly" else ""
+
+
+CLAUSE = re.compile(r"\s*;\s*|\s*:(?!\s*" + "(?i:" + BASIC.pattern + r"))\s*|(?<=[.!?])\s+|,\s+(?=(?:und|aber|sowie|wobei|während|da|weil|die|der|das|was)\b)")
+BASIC_LABEL = re.compile(r"(\b(?:Grundkenntnisse|Basiskenntnisse|Grundlagen))\s*:", re.I)
+
+
+def _title_form(text: str) -> str:
+    text = re.sub(r"\([^)]*\)|\b[mwdfx](?:/[mwdfx])+\b|\*in\b|:in\b", " ", fold(text))
+    return " ".join(re.sub(r"(?<=er)in\b", "", word) for word in re.findall(r"[\w-]+", text))
+
+
+def _headline_title(term: str, line: str, title: str) -> bool:
+    """15 Dec run: "Mitarbeiterin Vertriebsinnendienst · Kundenbetreuung" as the CV headline for the ad title
+    "Mitarbeiter Vetriebsinnendienst (m/w/d)" (the ad's typo). A short headline part that is the title, nearly
+    letter for letter, names the job; it is no claim of experience."""
+    from difflib import SequenceMatcher
+    if len(str(line).split()) > 8:
+        return False
+    wanted = _title_form(title)
+    for part in re.split(r"\s*[·|/•]\s*|\s+-\s+", str(line)):
+        if not fold(term) or fold(term) not in fold(part) and not synonym({"term": term}, part):
+            continue
+        if wanted and SequenceMatcher(None, _title_form(part), wanted).ratio() >= 0.9:
+            return True
+    return False
+
+
+def classify(row: Mapping[str, Any], line: str, *, title: str = "") -> str:
+    """The class of the term's occurrence in one CV line or letter sentence: decided in the clause that holds the
+    term, so "übertragbar" or "möchte" in another clause of the line does not change it."""
+    title = title or str(row.get("job_title") or "")
+    text = str(line or "").strip()
+    if re.fullmatch(r"(?:LinkedIn:\s*)?(?:https?://)?(?:www\.)?linkedin\.com/in/[^\s]+", text, re.I):
+        return "absent"
+    # Isolated modifiers from the ad are not skills in their own right.
+    if re.fullmatch(r"sicher(?:e[rnms]?)?", fold(row.get("term"))) or BASIC.fullmatch(str(row.get("term") or "")):
+        return "absent"
+    # Keep a list label with every item, while still splitting later sentences and semicolons.
+    clauses = [part for part in CLAUSE.split(BASIC_LABEL.sub(r"\1 ", text)) if part and part.strip()] or [text]
+    kinds = [_classify(row, clause, title=title) for clause in clauses]
+    kinds = [kind for kind in kinds if kind != "absent"]
+    if not kinds:
+        kinds = [_classify(row, str(line or ""), title=title)]   # a wording split across two clauses
+    return "unsupported_claim" if "unsupported_claim" in kinds else min(kinds, key=CLASSES.index)
+
+
+def _classify(row: Mapping[str, Any], line: str, *, title: str = "") -> str:
+    term = str(row.get("term") or "")
+    found_exact = exact(term, line)
+    if row.get("may_claim_qualification") is False:
+        actual = any(exact(degree, line) for degree in row.get("synonyms") or [])
+        subject = str(row.get("advertised_subject") or "")
+        claims_subject = bool(subject and (exact(subject, line) or any(
+            exact(part.strip(), line) for part in re.split(r",|\s+und\s+", subject) if part.strip()
+        )) and re.search(r"\b(?:studium|abschluss|bachelor|master|ausbildung|studiert)\w*\b", fold(line)))
+        if not (actual or found_exact or claims_subject or synonym(row, line)):
+            return "absent"
+    elif not found_exact and not synonym(row, line):
+        return "absent"
+    if GAP.search(line):
+        return "explicit_gap"
+    if LEARN.search(line):
+        return "future_intention"
+    if REQUIREMENT.search(line) or (title and exact(term, title) and (exact(title, line) or
+                                                                       fold(line).strip(" .:") in fold(title))):
+        return "requirement_or_title"   # the ad's own requirement, or the job title standing alone
+    if title and _headline_title(term, line, title):
+        return "requirement_or_title"   # a CV headline part that is the job title (ad typos and -in forms aside)
+    if row.get("may_claim_qualification") is False:
+        if found_exact or (claims_subject and not actual) or (actual and TRANSFER.search(line)):
+            return "unsupported_claim"
+        return "synonym_experience" if actual else "absent"
+    if TRANSFER.search(line):
+        return "transferable"
+    permission = allowed(row)
+    if permission == "experience" or (permission == "basic" and BASIC.search(line)):
+        return "exact_experience" if found_exact else "synonym_experience"
+    return "unsupported_claim"
+
+
+def occurrences(row: Mapping[str, Any], lines: Iterable[str], *, title: str = "") -> list[tuple[str, str]]:
+    """(line, class) for every line the term stands in."""
+    found = []
+    for line in lines:
+        kind = classify(row, str(line), title=title)
+        if kind != "absent":
+            found.append((str(line), kind))
+    return found
+
+
+RANK = {name: number for number, name in enumerate(CLASSES)}
+
+
+def best(row: Mapping[str, Any], lines: Iterable[str], *, title: str = "") -> str:
+    """The strongest class of the term in these lines (exact experience first, absent last)."""
+    kinds = [kind for _, kind in occurrences(row, lines, title=title)]
+    return min(kinds, key=RANK.get) if kinds else "absent"
+
+
+def covered(row: Mapping[str, Any], lines: Iterable[str], *, title: str = "") -> bool:
+    return best(row, lines, title=title) in COVERED
+
+
+def unsupported(rows: Sequence[Mapping[str, Any]], lines: Iterable[str], *, title: str = "",
+                documented_lines: Iterable[str] = ()) -> list[str]:
+    """The lines that write a term as her experience although the frozen table does not allow it."""
+    lines = [str(line) for line in lines]
+    documented = {fold(line).strip(" .") for line in documented_lines}
+    return [f"{row.get('term')}: {line}" for row in rows for line, kind in occurrences(row, lines, title=title)
+            if kind == "unsupported_claim" and (row.get("may_claim_qualification") is False
+                                               or fold(line).strip(" .") not in documented)]

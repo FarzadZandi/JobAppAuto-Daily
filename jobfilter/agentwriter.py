@@ -33,7 +33,7 @@ IN = "writer_in"          # only the ad text the person pasted
 RUNS = "writer_runs"      # one new folder per session: input.md and Claude's four files (never deleted while in use)
 OUT = "writer_out"        # the single output folder of builds before 2026-12-12 16:00 (still read, never removed)
 DONE = "done.json"        # written last: the run whose letter was built is the current one
-OUTPUT_FILES = ("letter.json", "cv_changes.json", "keywords.json", "notes.json")
+OUTPUT_FILES = ("letter.json", "cv_changes.json", "keywords.json", "notes.json", "answers.json")
 
 
 FIXED_DIR = "writer_fixed"   # in out/: the part of every session that is the same for all her jobs
@@ -44,7 +44,7 @@ def prompt(fixed: Path) -> str:
     read the start of each session, and the fixed file, from its cache (HQ, 2026-12-12: least tokens)."""
     return (f"Lies zuerst die Datei {Path(fixed).as_posix()} ganz (Anweisungen, ihre Fakten und Lebenslaufdaten), "
             "dann job.md in deinem Arbeitsordner (diese Stelle). Befolge die Anweisungen genau. Lies keine andere "
-            "Datei. Schreibe die vier Dateien in einem Schritt in deinen Arbeitsordner und antworte zum Schluss mit "
+            "Datei. Schreibe die fünf Dateien in einem Schritt in deinen Arbeitsordner und antworte zum Schluss mit "
             "einer Zeile.")
 
 
@@ -93,6 +93,13 @@ def write_text(path: Path, text: str) -> Path:
     temporary = path.with_name(f".{path.name}.{os.getpid()}.tmp")
     _io(lambda: temporary.write_text(text, encoding="utf-8"))
     return place(temporary, path)
+
+
+def _json_file(path: Path) -> Any:
+    try:
+        return json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
 
 
 def write_json(path: Path, value: Any) -> Path:
@@ -306,6 +313,9 @@ def prepare(folder: Path, config, note: str = "", run: Path | None = None) -> di
     work = run or new_run(folder)
     docs = Path(config.job_documents_dir).resolve()
     profile = _yaml(Path(config.applicant_profile_path))
+    from .profilecheck import salary_confirmed
+    if not salary_confirmed(docs):
+        profile.pop("salary", None)
     family = str(manifest.get("primary_cv_family") or "")[:3] or "B01"
     selection = Path(config.cv_selection_dir) / f"{family}.yaml"
     example = docs.parent / "workspace" / "letters" / "out" / f"Anschreiben_Vorlage_{family}.md"
@@ -331,13 +341,65 @@ def prepare(folder: Path, config, note: str = "", run: Path | None = None) -> di
         "note_from_person": note.strip(),
         # She chose this job herself (Manual job links, or "Prepare anyway"): never a knock-out stop (item 6).
         "chosen_by_person": str(manifest.get("board") or "").casefold() == "manual" or bool(manifest.get("fit_override")),
+        # A staffing agency placing her with a client (HQ 14 Dec): the work is "bei Ihrem Kunden", never "bei Ihnen".
+        "staffing_agency": bool(manifest.get("staffing_agency")),
         "today": date.today().strftime("%d.%m.%Y"),
+        # HQ 14 Dec 14:30 (item 6): the app computes years and whether a degree is finished; the writer never does.
+        **time_facts(_yaml(Path(config.cv_data_path)), date.today()),
     }
     facts = _read(Path(config.evidence_path) if getattr(config, "evidence_path", None) else docs / "nachweise.yaml")
+    try:   # HQ review P2.9: the writer picks only documented, confirmed and transferable library items
+        from .library import writer_items
+        library = [f"- {item['station']}: {item['text']} ({item['state']}" + (f", {item['scope']}" if item.get('scope') else "")
+                   + ")" for item in writer_items(docs) if item["state"] in {"confirmed", "transferable"}][:40]
+    except Exception:  # noqa: BLE001 - without the library the files alone
+        library = []
     brief["fixed_file"] = str(write_fixed(fixed_dir(config), facts, _read(Path(config.cv_data_path)),
-                                          not_hers(docs / "profile_answers.yaml")))
-    write_job(work, brief, text, _read(selection), example_text)
+                                          not_hers(docs / "profile_answers.yaml"), library))
+    # The requirement table (HQ 14 Dec, priority B): every term of the ad and whether her files back it, made before
+    # writing; it goes to the writer (job.md section 7) and becomes keywords.json.
+    from . import reqtable
+    table = reqtable.build(folder, config)
+    from .enrichment import relevant_station_answers
+    confirmed = relevant_station_answers(config, table)
+    if confirmed:
+        from .cvdata import stations
+        known = stations(_yaml(Path(config.cv_data_path)))
+        brief["confirmed_experience"] = [
+            {"id": item["id"], "station": item["station"], "employer": known[item["station"]].get("employer", ""),
+             "statement": item["statement"]} for item in confirmed if item["station"] in known
+        ]
+    write_json(work / "table.json", table)
+    write_job(work, brief, text, _read(selection), example_text, reqtable.section(table))
     return brief
+
+
+def _month_of(value: object) -> tuple[int, int] | None:
+    found = re.search(r"(?:(\d{1,2})[./-])?(\d{4})", str(value or ""))
+    if not found:
+        return None
+    return int(found.group(2)), int(found.group(1) or 1)
+
+
+def time_facts(cv: Mapping[str, Any], today: date) -> dict[str, Any]:
+    """Her experience (jobfilter.experience: every calendar month once, rounded down to half years; HQ 15 Dec, item 9)
+    and each degree finished or not by today."""
+    from .experience import experience
+    now = (today.year, today.month)
+    found = experience(cv.get("work") or [], today)
+    degrees = []
+    for item in cv.get("education") or []:
+        if not isinstance(item, Mapping):
+            continue
+        end = _month_of(item.get("end"))
+        finished = bool(end) and end <= now and not item.get("current")
+        status = "abgeschlossen" if finished else "laufend" if item.get("current") or end else "unbekannt"
+        degrees.append({"degree": f"{item.get('degree') or ''} {item.get('field') or ''}".strip(),
+                        "status": status,
+                        "end": str(item.get("end") or "")})
+    return {"experience_years": {"total": found["total"], "stations": [
+                {key: item[key] for key in ("station", "employer", "years")} for item in found["stations"]],
+                                 "note": found["note"], "warnings": found["warnings"]}, "degrees": degrees}
 
 
 def _read(path: Path) -> str:
@@ -358,7 +420,7 @@ def not_hers(path: Path) -> list[str]:
                    if term})
 
 
-def write_fixed(folder: Path, facts: str, cv_data: str, no: Sequence[str] = ()) -> Path:
+def write_fixed(folder: Path, facts: str, cv_data: str, no: Sequence[str] = (), library: Sequence[str] = ()) -> Path:
     """The part of every session that is the same for all her jobs: the instructions, her facts, her CV data. Its
     name carries its content's fingerprint, so it is written once and a changed fact gives a new file."""
     import hashlib
@@ -370,6 +432,8 @@ def write_fixed(folder: Path, facts: str, cv_data: str, no: Sequence[str] = ()) 
         "## 2. Lebenslauf-Daten (lebenslauf_daten.yaml)\n\n```yaml\n" + cv_data.strip() + "\n```",
         *(["## Nicht ihre Erfahrung (ihre Antwort im Profilinterview: nein; nur als etwas, das sie lernen will)\n\n"
            + "\n".join(f"- {term}" for term in no)] if no else []),
+        *(["## Erfahrungsbibliothek (zusätzlich nur diese Einträge: bestätigt mit ihrem Umfang, oder übertragbar "
+           "als übertragbare Erfahrung)\n\n" + "\n".join(library)] if library else []),
     ]) + "\n"
     path = Path(folder) / f"fixed_{hashlib.sha256(text.encode('utf-8')).hexdigest()[:12]}.md"
     if not path.is_file():
@@ -384,7 +448,7 @@ def _job_brief(work: Path) -> str:
     return match.group(1) if match else "{}"
 
 
-def write_job(work: Path, brief: Mapping[str, Any], ad: str, cv_family: str, example: str) -> Path:
+def write_job(work: Path, brief: Mapping[str, Any], ad: str, cv_family: str, example: str, table: str = "") -> Path:
     """This job's own data, read after the fixed file."""
     sections = [
         "# Diese Stelle",
@@ -393,6 +457,8 @@ def write_job(work: Path, brief: Mapping[str, Any], ad: str, cv_family: str, exa
         "## 5. Lebenslauf dieser Familie (cv_family.yaml)\n\n```yaml\n" + cv_family.strip() + "\n```",
         "## 6. Beispielbrief\n\n" + (example.strip() or "(keiner)"),
     ]
+    if table:
+        sections.append(table)
     return write_text(work / "job.md", "\n\n".join(sections) + "\n")
 
 
@@ -520,19 +586,19 @@ class _WorkLock:
 
 
 CACHED_PROMPT = ("Deine Anweisungen, ihre Fakten und Lebenslaufdaten stehen oben in deinen Anweisungen (fixed.md). "
-                 "Diese Stelle (job.md) steht unten. Lies keine Datei. Schreibe die vier Dateien in einem Schritt in "
+                 "Diese Stelle (job.md) steht unten. Lies keine Datei. Schreibe die fünf Dateien in einem Schritt in "
                  "deinen Arbeitsordner und antworte zum Schluss mit einer Zeile.\n\n# job.md\n\n")
 # HQ 14 Dec (tokens): the four files come back in the one reply, with no tools. With Write calls every session made a
 # second request that re-read the whole context and stored the first answer again (about 20,000 cache reads and 6,000
 # new tokens per session); one reply is one request.
 REPLY_PROMPT = ("Deine Anweisungen, ihre Fakten und Lebenslaufdaten stehen oben in deinen Anweisungen (fixed.md). "
-                "Diese Stelle (job.md) steht unten. Du hast keine Werkzeuge: gib die vier Dateien in deiner einen Antwort "
+                "Diese Stelle (job.md) steht unten. Du hast keine Werkzeuge: gib die fünf Dateien in deiner einen Antwort "
                 "aus, jede als Zeile \"=== <name> ===\" und darunter ihr JSON (letter.json, cv_changes.json, "
-                "keywords.json, notes.json), sonst nichts. Bei einem Abbruch antworte nur mit \"stopped: <Grund>\"."
+                "keywords.json, notes.json, answers.json), sonst nichts. Bei einem Abbruch antworte nur mit \"stopped: <Grund>\"."
                 "\n\n# job.md\n\n")
 REPLY_OPTION = "reply"   # remembered in refused_options.json when this Claude Code cannot answer without tools
 WORK_PROMPT = ("Lies zuerst fixed.md in deinem Arbeitsordner ganz (Anweisungen, ihre Fakten und Lebenslaufdaten), dann "
-               "job.md (diese Stelle). Befolge die Anweisungen genau. Lies keine andere Datei. Schreibe die vier Dateien "
+               "job.md (diese Stelle). Befolge die Anweisungen genau. Lies keine andere Datei. Schreibe die fünf Dateien "
                "in einem Schritt in deinen Arbeitsordner und antworte zum Schluss mit einer Zeile.")
 
 
@@ -564,7 +630,22 @@ def log_session(config, folder: Path, record: Mapping[str, Any], *, attempt: int
         pass
 
 
+# HQ 14 Dec 14:30 (item 8): every writer call goes through run_session; the provider is a setting. Claude Code (the
+# person's own sign-in) is the only provider; there is no API key code.
+PROVIDERS = ("claude-code",)
+
+
 def run_session(folder: Path, config, runner: Callable[..., Any] = subprocess.run, executable: str = "",
+                run: Path | None = None, attempt: int = 1, extra: str = "",
+                record_name: str = "run.json", answer_json: bool = False) -> dict[str, Any]:
+    """One writer session with the configured provider (``writer_provider``, default claude-code)."""
+    provider = str(getattr(config, "writer_provider", "claude-code") or "claude-code")
+    if provider not in PROVIDERS:
+        raise WriterProblem("unavailable", f"Writer provider {provider!r} is not available; the only one is claude-code.")
+    return _claude_code_session(folder, config, runner, executable, run, attempt, extra, record_name, answer_json)
+
+
+def _claude_code_session(folder: Path, config, runner: Callable[..., Any] = subprocess.run, executable: str = "",
                 run: Path | None = None, attempt: int = 1, extra: str = "",
                 record_name: str = "run.json", answer_json: bool = False) -> dict[str, Any]:
     """One Claude Code session in the shared working folder; its four files are then copied into the job's run
@@ -683,7 +764,7 @@ def run_session(folder: Path, config, runner: Callable[..., Any] = subprocess.ru
 # ------------------------------------------------------------------------------------------------------ the outputs
 
 
-_REPLY_HEAD = re.compile(r"^\s*(?:#+\s*)?={2,}\s*`?(letter|cv_changes|keywords|notes)\.json`?\s*={2,}\s*$", re.M)
+_REPLY_HEAD = re.compile(r"^\s*(?:#+\s*)?={2,}\s*`?(letter|cv_changes|keywords|notes|answers)\.json`?\s*={2,}\s*$", re.M)
 
 
 def files_from_reply(text: str) -> dict[str, str]:
@@ -794,6 +875,43 @@ def normalise(letter: dict[str, Any]) -> list[str]:
     for key in ("subject", "greeting", "closing", "signoff"):
         letter[key] = fix(letter.get(key, ""))
     return fixes
+
+
+ANSWER_KEYS = {"warum": "Warum möchten Sie bei uns arbeiten?", "qualifikation": "Was qualifiziert Sie für diese Stelle?"}
+
+
+def check_answers(answers: Mapping[str, Any] | None, missing: Sequence[str] = ()) -> dict[str, Any]:
+    """The form's free-text answers (HQ 14 Dec, C.9), checked like a letter paragraph: 60 to 120 words, no em dash, no
+    word about the task, no placeholder, no term she lacks as experience. Returns {"answers": the ones that pass,
+    "problems": [...]}; an answer that fails is not used (the question waits for her)."""
+    from .quality import LEARN, overlap
+    passed, problems = {}, []
+    for key, question in ANSWER_KEYS.items():
+        text = re.sub("\\s*\u2014\\s*", ", ", " ".join(str((answers or {}).get(key) or "").split()))
+        if not text:
+            continue
+        count = len(text.split())
+        why = []
+        if not 60 <= count <= 120:
+            why.append(f"{count} words, not 60 to 120")
+        if META.search(text) or FIELD.search(text):
+            why.append("a word about the task or a placeholder")
+        claimed = [term for term in missing if any(overlap(term, sentence) >= 0.6 and not LEARN.search(sentence)
+                                                   for sentence in sentences(text))]
+        if claimed:
+            why.append("names as experience what she lacks: " + ", ".join(claimed[:3]))
+        if why:
+            problems.append(f"{question}: {'; '.join(why)}")
+        else:
+            passed[key] = {"question": question, "answer": text, "source": "writer B from her files and the ad"}
+    return {"answers": passed, "problems": problems}
+
+
+def form_answers(folder: Path) -> dict[str, Any]:
+    """The checked free-text answers of the package's current letter run, for the form session."""
+    out = current_out(Path(folder))
+    data = _json_file(out / "answers_checked.json") if out else None
+    return dict((data or {}).get("answers") or {})
 
 
 DEPARTMENTS = (r"Vertriebsinnendienst|Innendienst|Au(?:ß|ss)endienst|Customer Service|Kundenservice|Kundendienst|Vertrieb|"
@@ -1077,7 +1195,8 @@ def _pdf_converter(config):
 
 
 def _apply_traced(changes: Mapping[str, Any], selection: dict, cv_data: Mapping[str, Any], config,
-                  stations: Mapping[str, dict], known: Mapping[str, Any], applied: list, skipped: list) -> list[dict]:
+                  stations: Mapping[str, dict], known: Mapping[str, Any], applied: list, skipped: list,
+                  *, ad_title: str = "") -> list[dict]:
     """The CV in the ad's words (HQ's CV review, 2026-12-13): headline, profile, bullets and skills, each statement
     with the lines of her files it comes from; a statement that does not trace to them (jobfilter/cvtrace.py) keeps
     her own line. Returns the trace of every new statement."""
@@ -1090,6 +1209,10 @@ def _apply_traced(changes: Mapping[str, Any], selection: dict, cv_data: Mapping[
 
     def traced(where: str, text: str, cited, station: str = "") -> bool:
         why = cvtrace.check(text, cited, her, station=station)
+        if where == "headline":
+            problem = cvtrace.headline_problem(text, her, ad_title=ad_title)
+            if problem:
+                why.append(problem)
         trace.append({"where": where, "text": text, "from": [str(item) for item in cited or []], "ok": not why, "why": why})
         if why:
             skipped.append(f"{where}: kept her own line, because the new one {'; '.join(why)}")
@@ -1101,6 +1224,10 @@ def _apply_traced(changes: Mapping[str, Any], selection: dict, cv_data: Mapping[
         if traced("headline", text, headline.get("from")):
             selection.setdefault("header", {})["headline"] = text
             applied.append({"kind": "headline", "where": "headline", "text": text})
+    header = selection.setdefault("header", {})
+    if not header.get("headline") or cvtrace.headline_problem(header["headline"], her, ad_title=ad_title):
+        parts = dict.fromkeys([*her.station_titles.values(), *her.competency_names])
+        header["headline"] = " | ".join(parts) or "Berufliches Profil"
     new_profile = changes.get("profile")
     if isinstance(new_profile, Mapping):
         text, cited = " ".join(str(new_profile.get("text") or "").split()), new_profile.get("from")
@@ -1242,7 +1369,52 @@ def apply_cv(folder: Path, config, changes: Mapping[str, Any], manifest: Mapping
         (applied if done else skipped).append({"kind": "wording", "where": where, "text": f"{old} -> {new}",
                                                "reason": str(change.get("reason") or "")} if done
                                               else f"wording in {where}: '{old}' is not in that line")
-    trace = _apply_traced(changes, selection, cv_data, config, stations, known, applied, skipped)
+    trace = _apply_traced(changes, selection, cv_data, config, stations, known, applied, skipped,
+                          ad_title=str(manifest.get("title") or ""))
+    from .enrichment import confirmed_station_answers, relevant_station_answers
+    from .occurrence import exact
+    table = _json_file(Path(out or current_out(folder) or Path(folder) / OUT) / "table.json")
+    for item in relevant_station_answers(config, table if isinstance(table, list) else []):
+        key, statement = item["station"], item["statement"]
+        if key not in known or known[key]["section"] != "work":
+            continue
+        if key not in stations:
+            stations[key] = {"id": key}
+            selection.setdefault("stations", []).append(stations[key])
+        station = stations[key]
+        lines = list(station.get("bullets") if station.get("bullets") is not None else known[key].get("description") or [])
+        if statement not in lines:
+            station["bullets"] = [statement, *lines]
+            trace.append({"where": key, "text": statement, "from": [f"fact:{item['id']}"], "ok": True, "why": []})
+    evidence = getattr(config, "evidence_path", None)
+    confirmations = confirmed_station_answers(Path(config.job_documents_dir), Path(evidence) if evidence else None)
+    if confirmations:
+        from .keywords import glossary
+        from .occurrence import fold
+        from .reqtable import approved_facts
+
+        basic = selection.get("basic_knowledge") or []
+        basics_and_tools = {fold(term) for term in [*basic, *tier2, *cv_data.get("skills", [])]}
+        basics_and_tools.update(fold(alias) for entry in glossary().entries.values() if entry.kind == "tool"
+                                for alias, _ in entry.aliases)
+        applied_ids = {fact.id for fact in approved_facts(config) if fact.level == "applied"}
+        used_tools = {}
+        for item in confirmations:
+            if item["id"] not in applied_ids or known.get(item["station"], {}).get("section") != "work":
+                continue
+            for name in [*basic, *item.get("terms", [])]:
+                key = fold(name)
+                if key in basics_and_tools and exact(name, item["statement"]):
+                    used_tools.setdefault(key, (name, item["id"]))
+        selection["basic_knowledge"] = [skill for skill in basic if fold(skill) not in used_tools]
+        competencies = selection.setdefault("competencies", [])
+        new_tools = [(name, fact_id) for name, fact_id in used_tools.values()
+                     if not any(exact(name, f"{entry['name']} {entry['details']}") for entry in competencies)]
+        if new_tools:
+            line = {"name": "Eingesetzte Werkzeuge", "details": ", ".join(name for name, _ in new_tools)}
+            competencies.append(line)
+            trace.append({"where": "skills", "text": f"{line['name']}: {line['details']}",
+                          "from": [f"fact:{fact_id}" for _, fact_id in new_tools], "ok": True, "why": []})
     content = cvbuild.cv_content(cv_data, selection, profile)
     target = Path(folder) / str(manifest.get("selected_cv") or f"Lebenslauf_{family}.docx")
     temporary = target.with_name(f".{target.stem}.{os.getpid()}.tmp.docx")
@@ -1434,6 +1606,19 @@ def save_edit(folder: Path, config, text: str, manifest: Mapping[str, Any]) -> d
 # ------------------------------------------------------------------------------------------------------ one letter
 
 
+def _include_confirmed_experience(letter: dict[str, Any], run: Path) -> None:
+    records = json.loads(_job_brief(run) or "{}").get("confirmed_experience") or []
+    paragraphs = letter.get("paragraphs") or []
+    if not paragraphs:
+        return
+    missing = [f"Zu meiner Tätigkeit bei {item['employer']}: {item['statement']}" for item in records
+               if item.get("employer") and not any(
+                   item["employer"].casefold() in para.casefold() and item["statement"].casefold() in para.casefold()
+                   for para in paragraphs)]
+    if missing:
+        letter["paragraphs"] = [*paragraphs, " ".join(missing)]
+
+
 def write(folder: Path, config, manifest: Mapping[str, Any], *, note: str = "",
           runner: Callable[..., Any] = subprocess.run) -> dict[str, Any]:
     """Inputs, one session (a second one when a hard stop is hit), the letter and CV DOCX, the review.
@@ -1456,6 +1641,7 @@ def write(folder: Path, config, manifest: Mapping[str, Any], *, note: str = "",
         raise
     outputs = read_outputs(run)
     letter = outputs["letter"]
+    _include_confirmed_experience(letter, run)
     fixes = normalise(letter) + repair(letter, manifest)
     problems = hard_stops(letter, manifest)
     if problems:
@@ -1470,6 +1656,7 @@ def write(folder: Path, config, manifest: Mapping[str, Any], *, note: str = "",
             write_json(run / "run.json", record)
             outputs = read_outputs(run)
             letter = outputs["letter"]
+            _include_confirmed_experience(letter, run)
             fixes = normalise(letter) + repair(letter, manifest)
         except WriterProblem as problem:
             if problem.kind in {"unavailable", "knockout", "needs_ad"}:
@@ -1479,6 +1666,25 @@ def write(folder: Path, config, manifest: Mapping[str, Any], *, note: str = "",
         problems = hard_stops(letter, manifest)
         if "the letter has no paragraphs" in problems:
             raise WriterProblem("failed", "Claude wrote no letter text twice.")
+    table_rows = _json_file(run / "table.json")
+    # HQ 15 Dec, item 5 (review 2 P0-B): an empty or failed table is frozen too; the writer's own list never becomes
+    # the table, so nothing counts as documented by default.
+    table_rows = table_rows if isinstance(table_rows, list) else []
+    if True:
+        # keywords.json is the requirement table (HQ 14 Dec, B.4), with the writer's own additions merged in.
+        try:
+            her_text = _read(Path(json.loads(_job_brief(run)).get("fixed_file") or ""))
+        except (ValueError, TypeError, OSError):
+            her_text = ""
+        from . import reqtable
+        # The table made before writing is final (HQ 14 Dec 21:00, P0.1); the writer's proposals are kept apart
+        # and asked as questions.
+        outputs["keywords"] = reqtable.merge(table_rows, outputs.get("keywords"), reqtable.facts_text(her_text))
+        write_json(run / "keywords.json", outputs["keywords"])
+        try:
+            reqtable.proposal_questions(Path(config.job_documents_dir), outputs["keywords"]["writer_proposals"])
+        except Exception:  # noqa: BLE001 - the questions wait for the next writing
+            pass
     outputs.setdefault("notes", {})
     outputs["notes"] = {**(outputs.get("notes") or {}), "notes": [
         *((outputs.get("notes") or {}).get("notes") or []),
@@ -1487,6 +1693,9 @@ def write(folder: Path, config, manifest: Mapping[str, Any], *, note: str = "",
         *({"kind": "info", "where": "letter", "sentence": "", "reason": "Vom Programm korrigiert: " + fix}
           for fix in fixes if "\u2014" not in fix),
         *equivalence_notes(letter)]}
+    missing_terms = [str(item.get("term") or "") for item in (outputs.get("keywords") or {}).get("requirements") or []
+                     if isinstance(item, Mapping) and str(item.get("status") or "") == "missing"]
+    write_json(run / "answers_checked.json", check_answers(outputs.get("answers"), missing_terms))
     save_letter_json(run, letter)
     name = build_letter(folder, config, letter, manifest)
     cv = apply_cv(folder, config, outputs.get("cv_changes") or {}, manifest, run)
@@ -1498,10 +1707,46 @@ def write(folder: Path, config, manifest: Mapping[str, Any], *, note: str = "",
     # The stand-in sessions of the tests write the same files every time: the pass runs there only when a test asks.
     tests = bool(os.environ.get("PYTEST_CURRENT_TEST")) and not os.environ.get("JF_REPAIR_PASS")
     if getattr(config, "writer_repair", True) and not tests:
-        try:
-            fixed_pass = repair_pass(folder, config, manifest, run, record, runner, executable)
-        except Exception as error:  # noqa: BLE001 - the pass never costs the letter already written
-            fixed_pass = {"error": f"{type(error).__name__}: {error}"[:300]}
+        passes = []
+        texts = lambda: {name: _read(run / name) for name in ("letter.json", "cv_changes.json")}  # noqa: E731
+        versions = [{"label": "first version", "texts": texts(), "score": None, "rank": None}]
+        for number in range(REPAIR_PASSES):     # at most two passes (HQ 14 Dec, B.7)
+            try:
+                fixed_pass = repair_pass(folder, config, manifest, run, record, runner, executable)
+            except Exception as error:  # noqa: BLE001 - the pass never costs the letter already written
+                fixed_pass = {"error": f"{type(error).__name__}: {error}"[:300]}
+            if versions[0]["score"] is None:
+                versions[0]["score"] = (fixed_pass.get("before") or {}).get("score")
+                versions[0]["rank"] = (fixed_pass.get("before") or {}).get("rank")
+            passes.append(fixed_pass)
+            if fixed_pass.get("tokens") and not fixed_pass.get("error"):
+                versions.append({"label": f"pass {number + 1}", "texts": texts(),
+                                 "score": (fixed_pass.get("after") or {}).get("score"),
+                                 "rank": (fixed_pass.get("after") or {}).get("rank")})
+            left = set(((fixed_pass.get("after") or {}).get("failed") or {}))
+            if not fixed_pass.get("tokens") or not left & set(TERM_CHECKS):
+                break
+        # HQ review P1.5: the version with no critical failure, the fewest unsupported statements, then must-have
+        # coverage, language, exact and by-meaning coverage, then the score; on a tie the earlier one.
+        best = versions[kept_index(versions)]
+        if len(passes) > 1 or best is not versions[-1]:
+            fixed_pass = {**passes[-1], "tokens": sum(int(item.get("tokens") or 0) for item in passes),
+                          "passes": sum(1 for item in passes if item.get("tokens")), "before": passes[0].get("before"),
+                          "versions": [{"label": item["label"], "score": item["score"], "rank": item["rank"]}
+                                       for item in versions],
+                          "kept": best["label"]}
+            if best is not versions[-1]:
+                for name, text in best["texts"].items():
+                    if text:
+                        write_text(run / name, text)
+                rebuild(folder, config, manifest, run, record)
+            fixed_pass["kept_files"] = kept_files(folder, run)
+            write_json(run / "repair.json", fixed_pass)
+            try:
+                from . import quality
+                quality.build(folder, config)   # quality.json carries the passes and the kept version
+            except Exception:  # noqa: BLE001
+                pass
         if fixed_pass.get("tokens"):
             review = load_review(folder) or review
             cv = {**cv, "cv_file": (json.loads(_read(run / "cv_applied.json") or "{}").get("cv_file") or cv.get("cv_file"))}
@@ -1516,8 +1761,15 @@ def write(folder: Path, config, manifest: Mapping[str, Any], *, note: str = "",
 
 
 # The checks of the quality record that a short second pass can fix (HQ 13 Dec late, item 2).
-REPAIRABLE = ("letter_length", "letter_employer", "keywords_letter", "keywords_cv", "letter_greeting", "letter_facts",
-              "missing_not_claimed", "letter_tie", "letter_intro", "letter_form")
+# HQ review P0.4: critical and important failures go to the repair pass; optimisations (repetition, preferred terms,
+# style) are only reported (quality.OPTIMISATION).
+REPAIRABLE = ("letter_length", "keywords_letter", "keywords_cv", "letter_greeting", "letter_facts",
+              "missing_not_claimed", "letter_intro", "cv_headline", "cv_profile_tasks", "cv_skills", "cv_profile_new",
+              "letter_musts", "letter_gaps", "letter_agency", "cv_exact", "letter_critical_facts")
+# A term she has that the CV or the letter misses is repaired until none is left (HQ 14 Dec, B.7): at most two passes.
+TERM_CHECKS = ("keywords_cv", "keywords_letter", "letter_musts", "cv_skills", "cv_profile_tasks", "cv_profile_new",
+               "cv_exact")
+REPAIR_PASSES = 2
 REPAIR_PROMPT = (
     "\n\n# Korrektur deiner ersten Fassung\n\nDiese Prüfungen deiner ersten Fassung sind nicht erfüllt:\n{items}\n\n"
     "Unten stehen nur die Teile, die sie betreffen. Ändere nur, was diese Prüfungen nennen, nach denselben Regeln wie "
@@ -1528,7 +1780,10 @@ REPAIR_HEAD = ("Deine Anweisungen, ihre Fakten und Lebenslaufdaten stehen oben i
                "Du hast für diese Stelle eine erste Fassung geschrieben; die Befunde unten nennen die Worte der Anzeige.")
 # Which part of the first version each check needs (HQ 14 Dec: only the failing paragraph or CV block is sent).
 REPAIR_PARTS = {"letter_greeting": ("letter", "greeting"), "letter_intro": ("letter", "paragraphs[0]"),
-                "keywords_cv": ("cv_changes", "profile skills"), "letter_facts": ("letter", "greeting paragraphs")}
+                "keywords_cv": ("cv_changes", "profile skills stations"), "letter_facts": ("letter", "greeting paragraphs"),
+                "cv_headline": ("cv_changes", "headline"), "cv_profile_tasks": ("cv_changes", "profile"),
+                "cv_skills": ("cv_changes", "skills"), "cv_profile_new": ("cv_changes", "profile"),
+                "cv_exact": ("cv_changes", "headline profile skills")}
 RULES = {"letter_length": "Der Brief hat 170 bis 230 Wörter.",
          "letter_employer": "Ein Satz sagt, warum dieser Arbeitgeber, mit den Worten der Anzeige über das Unternehmen.",
          "keywords_letter": "Die genannten Anforderungen, die sie erfüllt, stehen im Brief, in den Worten der Anzeige.",
@@ -1539,7 +1794,23 @@ RULES = {"letter_length": "Der Brief hat 170 bis 230 Wörter.",
          "missing_not_claimed": "Was sie nicht hat, steht nicht als Erfahrung da, sondern als das, was sie lernen möchte.",
          "letter_tie": "Ein Satz verbindet ihre Erfahrung mit dieser Stelle in den Worten der Anzeige.",
          "letter_intro": "Der erste Absatz stellt sie vor und nennt die Stelle.",
-         "letter_form": "Höchstens drei Sätze je Absatz, kein Satz doppelt."}
+         "letter_form": "Höchstens drei Sätze je Absatz, kein Satz doppelt.",
+         "cv_headline": "Die Kopfzeile des Lebenslaufs trägt den Stellentitel der Anzeige (oder seine nächste wahre Form).",
+         "cv_profile_tasks": "Der erste Satz des Profils nennt die Hauptaufgaben der Anzeige, die sie hat, in den Worten "
+                             "der Anzeige.",
+         "cv_skills": "Jedes Werkzeug und jede Fachkenntnis der Anzeige, die sie hat, steht im Block Fachkompetenzen, "
+                      "in den Worten der Anzeige.",
+         "cv_profile_new": "Das Profil ist für diese Stelle neu geschrieben (profile in cv_changes.json, mit from).",
+         "letter_musts": "Jede Pflichtanforderung, die sie hat, steht im Brief, verbunden mit einer Station oder einem "
+                         "Ergebnis aus ihren Dateien.",
+         "letter_gaps": "Lücken im Brief: nur eine Lücke, die die Anzeige verlangt, höchstens zwei Sätze, nie eine Liste; "
+                        "nie etwas als fehlend, das sie hat.",
+         "cv_exact": "Jeder Begriff der Anzeige, den sie hat, steht mindestens einmal genau im Wortlaut der Anzeige in "
+                     "Kopfzeile, Profil oder Fachkompetenzen.",
+         "letter_agency": "Die Stelle ist beim Kunden des Personaldienstleisters: \"bei Ihrem Kunden\", nie \"bei "
+                          "Ihnen\" für die Arbeit.",
+         "letter_critical_facts": "Empfänger ist der Arbeitgeber der Anzeige; jeder Abschluss, jedes Sprachniveau und "
+                                  "jede Zahl steht genau so in ihren Dateien oder in der Anzeige."}
 
 
 def _tokens_of(record: Mapping[str, Any]) -> int:
@@ -1563,10 +1834,11 @@ def repair_pass(folder: Path, config, manifest: Mapping[str, Any], run: Path, re
     # HQ 14 Dec: no pass when the first version passes all but one check, or when nothing a rewrite can fix failed
     # (attachments; a requirement she does not have is never counted by the keyword checks).
     skip = "" if failed else "nothing a rewrite can fix failed"
-    if failed and judged and passed >= judged - 1:
-        skip = f"the first version passes {passed} of {judged}"
+    if failed and judged and passed >= judged - 1 and not set(failed) & set(TERM_CHECKS):
+        skip = f"the first version passes {passed} of {judged}"   # a term she has that is missing is always repaired
     result: dict[str, Any] = {"needed": bool(failed) and not skip, "checks": sorted(failed), "skipped": skip,
                               "before": {"score": before.get("score"), "line": before.get("line"),
+                                         "rank": list(quality.rank_key(before)),
                                          "failed": {name: check.get("detail") for name, check in failed.items()}}}
     if skip:
         write_json(run / "repair.json", result)
@@ -1592,6 +1864,7 @@ def repair_pass(folder: Path, config, manifest: Mapping[str, Any], run: Path, re
         merge_repair(run, first, second.get("answer_text") or "")
         outputs = read_outputs(run)
         letter = outputs["letter"]
+        _include_confirmed_experience(letter, run)
         fixes = normalise(letter) + repair(letter, manifest)
         if hard_stops(letter, manifest):
             # The pass may not move the address block away from the first version's (HQ's real run: a company "AB SE").
@@ -1618,6 +1891,7 @@ def repair_pass(folder: Path, config, manifest: Mapping[str, Any], run: Path, re
     result.update({"tokens": _tokens_of(second), "cache_reads": int((second.get("usage") or {}).get("cache_read_input_tokens") or 0),
                    "seconds": second.get("seconds"), "changed": [name for name, text in first.items() if _read(run / name) != text],
                    "after": {"score": after.get("score"), "line": after.get("line"),
+                             "rank": list(quality.rank_key(after)),
                              "failed": {name: check.get("detail") for name, check in (after.get("checks") or {}).items()
                                         if name in failed and check.get("ok") is False}}})
     write_json(run / "repair.json", result)
@@ -1683,6 +1957,58 @@ def merge_repair(run: Path, first: Mapping[str, str], answer: str) -> list[str]:
         write_text(run / name, json.dumps(data, ensure_ascii=False, indent=1))
         changed.append(name)
     return changed
+
+
+def kept_index(versions: Sequence[Mapping[str, Any]]) -> int:
+    """The index of the version to keep: the highest rank (quality.rank_key), the earlier one on a tie; a version
+    without a rank (its quality record failed) ranks lowest."""
+    best = 0
+    for index, item in enumerate(versions):
+        rank, top = item.get("rank"), versions[best].get("rank")
+        if rank is not None and (top is None or tuple(rank) > tuple(top)):
+            best = index
+    return best
+
+
+def kept_files(folder: Path, run: Path) -> dict[str, Any]:
+    """Proof that the kept letter.json, the letter DOCX and the letter PDF are one version: the JSON's hash and
+    whether the newest DOCX and PDF of the package hold its first and last paragraphs."""
+    import hashlib
+    from . import quality
+    text = _read(run / "letter.json")
+    try:
+        letter = json.loads(text or "{}")
+    except ValueError:
+        letter = {}
+    paragraphs = [" ".join(str(item).split()) for item in letter.get("paragraphs") or [] if str(item).strip()]
+    marks = [paragraphs[0][:60], paragraphs[-1][:60]] if paragraphs else []
+
+    def holds(found: str) -> bool:
+        flat = " ".join(str(found or "").split())
+        return bool(marks) and all(mark in flat for mark in marks)
+    docx = sorted(Path(folder).glob("Anschreiben*.docx"), key=lambda path: path.stat().st_mtime)
+    pdfs = sorted(Path(folder).glob("Anschreiben*.pdf"), key=lambda path: path.stat().st_mtime)
+    pdf_text = ""
+    if pdfs:
+        try:
+            from pypdf import PdfReader
+            pdf_text = " ".join(page.extract_text() or "" for page in PdfReader(str(pdfs[-1])).pages)
+        except Exception:  # noqa: BLE001 - an unreadable PDF is reported as not matching
+            pdf_text = ""
+    return {"letter_json_sha1": hashlib.sha1(text.encode("utf-8")).hexdigest()[:12],
+            "docx": docx[-1].name if docx else "", "docx_matches": holds(" ".join(quality._docx_lines(docx[-1]))) if docx else None,
+            "pdf": pdfs[-1].name if pdfs else "", "pdf_matches": holds(pdf_text) if pdfs else None}
+
+
+def rebuild(folder: Path, config, manifest: Mapping[str, Any], run: Path, record: Mapping[str, Any]) -> None:
+    """The letter, the CV and the review again from the run's letter.json and cv_changes.json (a kept version)."""
+    outputs = read_outputs(run)
+    letter = outputs["letter"]
+    fixes = normalise(letter) + repair(letter, manifest)
+    save_letter_json(run, letter)
+    build_letter(folder, config, letter, manifest)
+    cv = apply_cv(folder, config, outputs.get("cv_changes") or {}, manifest, run)
+    make_review(run, outputs, fixes, record, cv)
 
 
 def cv_decide_notes(cv: Mapping[str, Any]) -> list[dict[str, str]]:

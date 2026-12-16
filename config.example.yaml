@@ -241,8 +241,8 @@ avoid_fields: ["Bank", "Sparkasse", "Volksbank", "Raiffeisenbank"]
 skip_employers: []
 # Employers' own career pages (My search): the address of a search-results page, one per entry; "#" in front
 # switches one off. Read like the other searches, without a model; robots.txt respected; only public pages.
-# Example (Finanz Informatik, search "Business Analyst mit KI-Hintergrund"):
-#   career_pages: ["https://www.f-i.de/stellen-finden?KeywordA=Business+Analyst+mit+KI-Hintergrund"]
+# Empty by default. Example (Finanz Informatik, search "Business Analyst mit KI-Hintergrund"):
+# career_pages: ["https://www.f-i.de/stellen-finden?KeywordA=Business+Analyst+mit+KI-Hintergrund"]
 career_pages: []
 
 # Polite per-host network pacing.

@@ -75,6 +75,8 @@ class Sources:
     """Her own lines, by the name a statement cites them with."""
     lines: dict[str, str] = field(default_factory=dict)
     station_of: dict[str, str] = field(default_factory=dict)     # source name -> station id (bullets and facts)
+    station_titles: dict[str, str] = field(default_factory=dict)
+    competency_names: list[str] = field(default_factory=list)
     basic: set[str] = field(default_factory=set)                 # tier T2 facts
     skills: list[str] = field(default_factory=list)
     no: list[str] = field(default_factory=list)                  # "no" answers of her profile interview
@@ -102,6 +104,10 @@ def sources(selection: Mapping[str, Any], cv_data: Mapping[str, Any], facts: Map
         for number, line in enumerate(lines):
             result.lines[f"{station_id}:{number}"] = str(line)
             result.station_of[f"{station_id}:{number}"] = station_id
+    result.station_titles = {sid: str(item["title"]).strip() for sid, item in known.items()
+                             if item.get("section") == "work" and str(item.get("title") or "").strip()}
+    result.competency_names = [str(item["name"]).strip() for item in selection.get("competencies") or []
+                               if str(item.get("name") or "").strip()]
     for station_id, entry in known.items():
         result.lines[f"station:{station_id}"] = " ".join(str(entry.get(key) or "") for key in
                                                           ("title", "employer", "start", "end")).strip()
@@ -112,6 +118,12 @@ def sources(selection: Mapping[str, Any], cv_data: Mapping[str, Any], facts: Map
     if selection.get("profile"):
         result.lines["profile"] = str(selection["profile"])
     headline = str((selection.get("header") or {}).get("headline") or "")
+    if not headline:
+        # HQ Monday test, item 7a: a family CV without a headline refused every headline; one built from her station
+        # titles and competency names is hers.
+        titles = [str(entry.get("title") or "") for entry in known.values()]
+        names = [str(item.get("name") or "") for item in selection.get("competencies") or []]
+        headline = " | ".join(part for part in [*titles, *names] if part.strip())
     if headline:
         result.lines["headline"] = headline
     for item in selection.get("competencies") or []:
@@ -142,6 +154,25 @@ EQUIVALENCE = re.compile(r"vergleichbar\w*\s+(?:qualifikation|abschluss|ausbildu
                          r"(?:mit|zu)\s+(?:einer|einem|der|dem)\s+[\w\s-]{0,40}(?:ausbildung|abschluss|studium)\s+vergleichbar|"
                          r"gleichwertig|entspricht\s+(?:einer|einem)\s+[\w\s-]{0,30}(?:ausbildung|abschluss)|"
                          r"equivalent\s+(?:to|qualification)|comparable\s+qualification", re.I)
+
+
+def headline_problem(text: str, known: Sources, *, ad_title: str = "") -> str:
+    """Only copy her own titles and competency names, or an ad title supported by a station title."""
+    from .occurrence import _title_form
+
+    def title_form(value: str) -> str:
+        # Feminine title variants may end in -in without changing the role.
+        return re.sub(r"(?<=ist)in\b|(?<=ent)in\b", "", _title_form(value))
+
+    allowed = {fold(item) for item in [*known.station_titles.values(), *known.competency_names]}
+    ad = title_form(ad_title)
+    if ad and ad in {title_form(value) for value in known.station_titles.values()}:
+        allowed.add(fold(ad_title))
+        allowed.add(fold(re.sub(r"\s*\([mwdx/]+\)\s*$", "", ad_title, flags=re.I)))
+    if fold(text) in allowed:
+        return ""
+    parts = [fold(part) for part in re.split(r"\s*[·|•]\s*|\s+/\s+|\s+[-–]\s+", text)]
+    return "" if parts and all(part in allowed for part in parts) else "headline names a role or competency her files do not support"
 
 
 def check(text: str, cited: Iterable[str], known: Sources, *, station: str = "") -> list[str]:

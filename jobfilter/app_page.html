@@ -94,6 +94,8 @@ dialog.wide { max-width:1180px; }
       <label>Token budget per run <input id="ms-daily_token_budget" type="number" min="0" step="10000"></label></div>
     <label>Fields to avoid (one per line)<textarea id="ms-avoid_fields" rows="3"></textarea></label>
     <label>Employers to skip (one per line)<textarea id="ms-skip_employers" rows="3"></textarea></label>
+    <div id="ms-profile-questions"></div>
+    <div id="ms-library"></div>
     <label>Employer career pages (the address of a search-results page on an employer's own site, one per line; # in front switches one off; read like the other searches, no model)<textarea id="ms-career_pages" rows="3" placeholder="https://www.example.com/jobs?q=Vertrieb"></textarea></label>
     <h3>Your attachments</h3>
     <div id="ms-attach-explain" class="hint"></div>
@@ -1356,6 +1358,8 @@ async function loadMySearch() {
   $("ms-avoid_fields").value = (s.avoid_fields || []).join("\n");
   $("ms-skip_employers").value = (s.skip_employers || []).join("\n");
   $("ms-career_pages").value = (s.career_pages || []).join("\n");
+  showProfileQuestions(s.profile_questions || {});
+  showLibrary(s.library || [], (s.profile_questions || {}).stations || []);
   if (s.attachments) showAttachments(s.attachments);
   $("ms-versions").replaceChildren(...(s.versions || []).map((v) => {
     const on = el("input", { type: "checkbox", checked: Boolean(v.on) }); on.dataset.code = v.code;
@@ -1364,6 +1368,62 @@ async function loadMySearch() {
     return el("div", { className: "row" }, el("label", {}, on, ` ${v.label} · ${count} searches${thin} `),
       el("label", {}, "Target jobs (one per line; delete a line to remove a title; each is searched in your town and the larger towns nearby)", titles));
   }));
+}
+function showProfileQuestions(info) {
+  // HQ 14 Dec (profile enrichment): yes or no, at which of her stations, one sentence; saved one by one.
+  const box = $("ms-profile-questions");
+  const open = info.open || [];
+  if (!open.length) { box.replaceChildren(); return; }
+  const rows = open.map((q) => {
+    const station = el("select", {});
+    station.replaceChildren(el("option", { value: "", textContent: "no particular job (general experience)" }),
+      ...(info.stations || []).map((s) => el("option", { value: s.id, textContent: `${s.title} (${s.employer})` })));
+    if ((q.stations || []).length === 1) station.value = q.stations[0];
+    const line = el("input", { placeholder: "one sentence: what you did, as wide as it was" });
+    const result = el("span", {});
+    const send = async (answer) => {
+      try { await api("/api/profile-answer", { id: q.id, answer, station: station.value, statement: line.value }); result.textContent = "saved"; }
+      catch (e) { result.textContent = e.message; }
+    };
+    const detail = q.detail ? el("div", { className: "muted", textContent: q.detail }) : "";
+    if ((q.options || []).length) {
+      // Codex review 4: fixed options asked neutrally; no figure is required; "unknown" is an answer.
+      return el("div", { className: "row" }, el("div", { textContent: `${q.id}. ${q.question}` }), detail, station, line,
+        ...q.options.map((o) => el("button", { textContent: o.label || o.value, onclick: () => send(o.value) })),
+        ...(q.options.some((o) => o.fact) ? [] : [el("button", { textContent: "Save my sentence", onclick: () => send("yes") })]),
+        result);
+    }
+    return el("div", { className: "row" }, el("div", { textContent: `${q.id}. ${q.question}` }), detail, station, line,
+      el("button", { textContent: q.kind === "skill" ? "Used in a job" : "Yes", onclick: () => send("yes") }),
+      ...(q.kind === "skill" ? [el("button", { textContent: "Basic knowledge", onclick: () => send("basic") })] : []),
+      el("button", { textContent: "No", onclick: () => send("no") }),
+      el("button", { textContent: "I don't know", onclick: () => send("unknown") }), result);
+  });
+  box.replaceChildren(el("h3", { textContent: `Profile questions (${open.length} open)` }), ...rows);
+}
+function showLibrary(groups, stations) {
+  // HQ review P2.9: the experience library in one sitting; yes = a confirmed fact (at that station), no = never again.
+  const box = $("ms-library");
+  if (!groups.length) { box.replaceChildren(); return; }
+  const parts = [el("h3", { textContent: "Experience library: proposals to review" })];
+  for (const group of groups) {
+    parts.push(el("h4", { textContent: group.title }));
+    for (const item of group.items) {
+      const station = el("select", {});
+      station.replaceChildren(el("option", { value: "", textContent: group.station === "general" ? "no particular job" : "this job" }),
+        ...stations.map((s) => el("option", { value: s.id, textContent: `${s.title} (${s.employer})` })));
+      const line = el("input", { placeholder: "optional: your own sentence" });
+      const result = el("span", {});
+      const send = async (answer) => {
+        try { await api("/api/library-review", { id: item.id, answer, station: station.value, statement: line.value }); result.textContent = "saved"; }
+        catch (e) { result.textContent = e.message; }
+      };
+      parts.push(el("div", { className: "row" }, el("div", { textContent: `${item.text} (${item.kind}; ${item.source})` }),
+        station, line, el("button", { textContent: "Yes, I did this", onclick: () => send("yes") }),
+        el("button", { textContent: "No", onclick: () => send("no") }), result));
+    }
+  }
+  box.replaceChildren(...parts);
 }
 function showAttachments(info) {
   $("ms-attach-explain").replaceChildren(...(info.explain || []).map((line) => el("div", { textContent: line })));

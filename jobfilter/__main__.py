@@ -691,6 +691,7 @@ def main(argv: list[str] | None = None) -> int:
                 answer_bank_path=config.answer_bank_path,
                 cv_data_path=config.cv_data_path if config.extended_form_filling else None,
                 form_agent=bool(config.form_agent),
+                gate_config=config,
                 extension_mode=str(getattr(config, "extension_mode", "full") or "full"),
                 attachment_index=config.attachment_index_path if getattr(config, "attachment_index", False) else None,
                 ats_match=bool(config.ats_match),

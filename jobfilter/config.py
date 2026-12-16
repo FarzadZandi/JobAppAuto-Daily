@@ -147,6 +147,7 @@ class Config:
     # writer_reply (HQ 14 Dec, tokens): the four files come back in the session's one reply, without tools; false =
     # the Write tool (two requests a session). writer_repair: the short second pass for a fixable failed check.
     writer_reply: bool = True
+    writer_provider: str = "claude-code"   # HQ 14 Dec: the writer's provider is a setting; claude-code is the only one
     writer_repair: bool = True
     # daily_jobs (Track B, 2026-12-12): how many new jobs one daily run takes (python -m jobfilter.daily).
     daily_jobs: int = 10
@@ -166,6 +167,12 @@ class Config:
     # daily_token_budget (HQ 14 Dec): the tokens one run may use (letters, checks, forms; cache reads not counted).
     # When reached, the run prepares no new job and says so in Today.md; 0 = no budget. Set in My search.
     daily_token_budget: int = 300000
+    # daily_start_requests (HQ 14 Dec 23:20): the running app starts one run when out/daily/start_request.json
+    # appears (jobfilter/startrequest.py) and stays open for it after its window is closed ("Quit jobfilter" ends it).
+    daily_start_requests: bool = True
+    # auto_send (HQ 15 Dec, item 2): off by default. Off: a yes on her phone marks the job "approved, send it
+    # yourself" and nothing is submitted; Farzad switches it on later.
+    auto_send: bool = False
     # Forms (Track B): "claude" = Claude in Chrome through Claude Code (one session per form, form_model);
     # "extension" = the app's own extension. form_permission_mode: Claude Code's permission mode of a form session.
     form_filler: str = "claude"

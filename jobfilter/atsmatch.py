@@ -164,7 +164,8 @@ def facts_of(
             # ("Grundkenntnisse in Power BI aus einer Schulung" says nothing about "Schulung" as a task).
             facts.append(Fact(str(entry["id"]), _text(entry.get("statement")), "ledger", level,
                               _text(entry.get("station")), word, tuple(str(tool) for tool in entry.get("tools") or [])))
-        for tool in entry.get("tools") or []:
+        # The terms of a profile question she answered yes (HQ 14 Dec, enrichment) count like the tools she names.
+        for tool in [*(entry.get("tools") or []), *(entry.get("terms") or [])]:
             facts.append(Fact(f"{entry['id']}:tool:{fold(tool)}", _text(tool), "ledger", level,
                               _text(entry.get("station")), word))
     for number, skill in enumerate(tier2):

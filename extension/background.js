@@ -544,13 +544,14 @@ function pageIdle(quietMs, limitMs) {
 function watchFiles() {
   if (window.__jfFileWatcher) return;
   window.__jfFileWatcher = true;
-  const signature = () => Array.from(document.querySelectorAll('input[type=file]'))
-    .map((el) => `${el.name || el.id || ''}:${el.isConnected}`).join('|');
+  const signature = () => (window.__jfFiller?.scan().fields || [])
+    .filter((field) => field.kind === 'file')
+    .map((field) => JSON.stringify([field.id, field.label, field.required, field.accept, field.selectedFiles || []])).join('|');
   let previous = signature();
   const started = Date.now();
   const look = () => {
     const current = signature();
-    if (current !== previous && current) {
+    if (current !== previous) {
       const box = document.getElementById('jf-uploads');
       if (box) box.textContent = 'jobfilter uploads: working';
       document.documentElement.dataset.jfUploads = 'working';
@@ -585,11 +586,16 @@ async function uploadsOnly(tab, entry, pkg, data, page) {
   const badge = (state, text) => chrome.scripting.executeScript({ target: { tabId }, func: pageBadge, args: [state, text] }).catch(() => {});
   await badge('working', 'jobfilter uploads: working');
   await chrome.scripting.executeScript({ target: { tabId }, func: pageIdle, args: [1500, 10000] }).catch(() => {});
+  const check = await reportToApp(entry, { check: true, id: pkg.id });
+  if (!check || check.allowed !== true) {
+    await badge('done', 'jobfilter uploads: done\nerror: ' + (check && check.reason || 'quality check unavailable'));
+    return;
+  }
   let fields = [];
   try { fields = await JFCore.fillTab(tab, pkg, data, null, { uploadsOnly: true }); }
   catch (error) { await badge('done', `jobfilter uploads: done\nerror: ${String(error && error.message || error).slice(0, 160)}`); return; }
   const label = (field) => String(field.label || 'upload field').replace(/[\s*]+$/, '').slice(0, 80);
-  const names = (field) => (field.status === 'kept' ? (field.autoFiles || [])
+  const names = (field) => (field.status === 'kept' ? (field.selectedFiles || field.autoFiles || [])
     : String(field.value || '').split('\n')[0].split(', ').map((name) => name.trim()).filter(Boolean));
   const report = fields.filter((field) => field.kind === 'file' && !field.uploadWarning).map((field) => {
     const ok = ['attached', 'kept', 'unconfirmed'].includes(field.status);
@@ -597,18 +603,20 @@ async function uploadsOnly(tab, entry, pkg, data, page) {
     // A field with nothing meant for it (an optional "Weitere Dokumente" when no file is left) is not a failed upload
     // (send rehearsal 2026-12-13: it kept a confirmed send from counting).
     const nothing = !ok && field.status === 'manual' && !String(field.value || '').trim();
-    return { field: label(field), files: ok ? names(field) : [], status: field.status, nothing,
+    const filled = field.status === 'attached' || (field.status === 'kept' && field.filled);
+    return { field: label(field), field_id: field.uid, kind: field.key || 'generic',
+      required: Boolean(field.required), filled, files: ok ? names(field) : [], status: field.status, nothing,
       why: ok ? left : nothing ? 'nothing to attach here' : (String(field.value || '').trim() || field.status).slice(0, 200) };
   });
   const notes = fields.filter((field) => field.uploadWarning).map((field) => String(field.value || '').slice(0, 200));
-  const empty = report.filter((item) => !item.files.length && !item.nothing).map((item) => item.field);
+  const empty = report.filter((item) => item.required && !item.filled).map((item) => item.field);
   const lines = report.length ? report.map((item) => (item.files.length ? `${item.field}: ${item.files.join(', ')}${item.why ? ` (${item.why})` : ''}`
     : `${item.field}: empty (${item.why})`)) : ['no file field on this page'];
+  await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, func: watchFiles }).catch(() => {});
+  await reportToApp(entry, { id: pkg.id, page, inventory: true, uploads: report, empty, notes });
   await badge('done', ['jobfilter uploads: done', ...lines, ...notes].join('\n'));
   entry.done[page] = true;
   await saveEntry(tabId, entry);
-  if (report.length) await reportToApp(entry, { id: pkg.id, page: String(tab.url || '').split(/[?#]/)[0], uploads: report, empty, notes });
-  await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, func: watchFiles }).catch(() => {});
 }
 
 async function missingPackage(tab, entry, page) {
@@ -625,8 +633,9 @@ async function missingPackage(tab, entry, page) {
 async function reportToApp(entry, body) {
   const app = entry.app || await session('appOrigin', '');
   if (!app || !/^http:\/\/(?:127\.0\.0\.1|localhost):\d+$/.test(app)) return;
-  fetch(`${app}/ext/upload-report`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-JF-Ext': '1' },
-    body: JSON.stringify(body) }).catch(() => {});
+  return fetch(`${app}/ext/upload-report`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-JF-Ext': '1' },
+    body: JSON.stringify(body) }).then(response => body.check && response.ok ? response.json() : null)
+    .catch(() => null);
 }
 
 async function onContact(tabId, found) {
@@ -645,8 +654,12 @@ async function onContact(tabId, found) {
   toApp({ action: 'contact', id: entry.id, email: found.email || '', link: found.link || '' });
 }
 
+const pendingFileScan = new Set();
 async function handle(tabId, attempt = 0, refill = false, documentsReady = false) {
-  if (busy.has(tabId)) return null;
+  if (busy.has(tabId)) {
+    if (documentsReady) pendingFileScan.add(tabId);
+    return null;
+  }
   busy.add(tabId);
   let retry = false;
   let filled = null;
@@ -799,6 +812,7 @@ async function handle(tabId, attempt = 0, refill = false, documentsReady = false
     /* pages the browser protects (store, settings) cannot be read: nothing to do */
   } finally {
     busy.delete(tabId);
+    if (pendingFileScan.delete(tabId)) handle(tabId, 0, true, true).catch(() => {});
   }
   if (retry) { await sleep(RETRY_MS[attempt]); return handle(tabId, attempt + 1); }
   // The letter became ready while this fill ran on older data: fill once more, now with the letter.

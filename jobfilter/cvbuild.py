@@ -75,6 +75,9 @@ def header(profile: Mapping[str, Any]) -> dict[str, Any]:
         place = " ".join(part for part in (_text(profile.get("postal_code")), _text(profile.get("city"))) if part)
         address = ", ".join(part for part in (street, place) if part)
     links = [_text(profile.get(key)) for key in ("linkedin", "xing", "github", "website") if _text(profile.get(key))]
+    # HQ Monday test, item 9: a link that ends in "-" is joined with the next line by PDF readers (pdftotext's
+    # de-hyphenation: "erika-beispielArbeitserlaubnis:"); the URL with its trailing slash is the same address.
+    links = [link + "/" if link.endswith("-") else link for link in links]
     return {"name": name, "address_line": address, "phone": _text(profile.get("phone")),
             "email": _text(profile.get("email")), "links": links}
 

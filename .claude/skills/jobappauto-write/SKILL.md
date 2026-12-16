@@ -30,6 +30,12 @@ files, each once and completely, and no other file:
   4. The ad text, already cleaned of the job board's menus. Read all of it.
   5. The CV of this family (`cv_family.yaml`): the lines of her approved CV, station ids, competencies.
   6. Her example letter: her tone and her own proof paragraphs.
+  7. The requirement table (made by the app from her files): every requirement and task term of the ad in the
+     ad's words, must or not, its class and status, and her line. It decides what she has. Classes:
+     `documented` (a line of her files) and `confirmed` (her own answer, with its place): her experience, written
+     in the ad's own word; "partly" only as basic knowledge. `transferable` (related work only): written as
+     transferable ("übertragbare Erfahrung aus ...", "vergleichbar"), never as the same task. `inferred` (her
+     stations make it likely, she has not said so) and `unknown`: never written as her experience or her history.
 
 You write only into your working folder. No web, no other tools, nothing is ever sent.
 
@@ -54,7 +60,10 @@ German business letter, DIN 5008 in spirit:
 - One sentence says why this employer, from the ad's own text only: what the ad says about the company (its
   products, field, customers, how it works or what it offers), in your words, linked to her. Never a fact about the
   employer that the ad does not give (no size, history, awards or values from elsewhere).
-- First paragraph introduces her: who she is, what she has done and for how long (from her stations' dates), and
+- First paragraph introduces her: who she is, what she has done and for how long (the brief's `experience_years`,
+  computed by the app; never count years yourself; its `total` is all her work together, never years in one field
+  such as sales or marketing: for a field, name that station's own years; a degree is finished when the brief's `degrees` says
+  "abgeschlossen": then "habe ... abgeschlossen", never "absolviere" or "aktuell im Studium"), and
   names the job once, in a normal sentence and in her form ("Ich bewerbe mich bei Ihnen als Mitarbeiterin im
   Vertriebsinnendienst."). No "Deshalb bewerbe ich mich", no "hiermit", and the job is not named a second time.
 - Dates inside a sentence are written as words: "von 2021 bis 2023", "seit 2022", or the years are left out. Never a
@@ -76,6 +85,21 @@ German business letter, DIN 5008 in spirit:
 - What she has done is said as done. What the job needs and she has not done is written as what she wants to take on
   or learn ("Die Arbeit mit SAP möchte ich mir schnell aneignen."), never as experience. Her German level exactly as
   in her profile (never "verhandlungssicher" above it).
+- Every must-have of the table that she has (documented or confirmed) stands in the letter in the ad's own words,
+  each tied to a station (employer or role) or a result of hers: "Bei der Muster Handel GmbH pflegte ich die
+  Kundendaten im CRM ...". Group several terms in one sentence where they belong to the same station; the letter
+  stays 170 to 230 words.
+- Gaps: only a gap the ad calls required, in at most two sentences in the whole letter, never a list ("SAP und die
+  Abläufe im Einkauf möchte ich mir schnell aneignen."). Other gaps stay out of the letter. Never call something
+  missing that she has (MS Office, English, a tool of her skills). A topic she left unanswered is no "no": no
+  negative claim about it ("habe ich bisher nicht genutzt").
+- Her answers keep their scope: written exactly as wide as she gave them ("fachlich oder disziplinarisch" stays
+  "oder"); never add the ad's details to an answer (team size, years, sector, tools). A fact without a station
+  (`scope: general`) goes only into the profile and the letter as general experience, never as a bullet under an
+  employer; a study project or course stays "im Studium" or "in einem Projekt".
+- A staffing agency placing her with a client (brief `"staffing_agency": true`, or the ad says "für unseren
+  Kunden"): the work is at their client. Write "bei Ihrem Kunden" ("Diese Erfahrung möchte ich bei Ihrem Kunden in
+  die Auftragsabwicklung einbringen."), never "bei Ihnen" for the work; "Ich bewerbe mich bei Ihnen als ..." stays.
 
 ### No equivalence of your own
 Never declare that one of her qualifications equals another ("eine mit einer kaufmännischen Ausbildung vergleichbare
@@ -89,10 +113,11 @@ and no result that does not fit the job.
 
 ### Knock-outs: stop instead of writing
 If the ad clearly requires something she does not have, write no files and answer only
-"stopped: knock-out: <the requirement and what her files say>", that line in English (it is shown in her app). Clearly means: a language level above hers
-(German C1 required, she has B2), travel she excluded (international travel, congress or field trips, when her
-profile says no travel), a required degree or licence she lacks, or a required field she has never worked in.
-"Wünschenswert", "von Vorteil" or "idealerweise" are never knock-outs.
+"stopped: knock-out: <the requirement and what her files say>", that line in English (it is shown in her app). Clearly means only: a language level above hers
+that the ad requires (German C1 required, she has B2), travel or field sales she excluded, or a required
+qualification, licence or protected profession she lacks and cannot replace (a degree replaces a commercial
+training). Missing or shorter experience, another industry, "Wünschenswert", "von Vorteil" or "idealerweise" are
+never knock-outs: write the letter, and what she lacks is what she wants to learn.
 When the brief says `"chosen_by_person": true`, she chose this job herself: never stop. Write the letter and the
 CV; what she lacks is written as what she wants to take on or learn, never as something she has.
 
@@ -163,11 +188,30 @@ a number, tool, language level or activity that no cited line shows is never acc
 - `skills`: four to six entries named with the ad's terms ("Stammdatenpflege", "Office-Anwendungen"), only what
   she has, with her details; what she lacks is not listed (the letter says she wants to take it on). No languages
   here: they have their own section.
-- Never a new tool, task, number, employer, level or result. Omit a key to keep that part as it is.
+- Every table term she has stands in the CV in the ad's own word, where a recruiter looks: the job title in the
+  headline, the three main tasks in the first profile sentence, tools and methods in `skills`, the matching bullet
+  reworded. A synonym does not count when the ad's own word is true for her.
+- `profile` is always written for this job (never left out); `headline` and `skills` too.
+- When her family CV has no headline, `"headline"` cites her station titles and competency names; a headline is
+  always written.
+- The ad's own words where they say the same as her line: "Kundenservice" for her customer service, "Produktlaunch"
+  for her market launch, "Kommunikationsstärke" for her customer and supplier work.
+- A wording that says more than her line is not written; put it into notes.json `questions` so she is asked once:
+  "erster Ansprechpartner" (she cared for customers, not that she was their first contact), "Ausbau des
+  Kundenstamms" (looking after customers is not growing them), "Kampagnenmanagement" (taking part is not
+  managing), "Vertriebsstrategie" (one initiative is not the strategy), "Organisationstalent", "Eigeninitiative" and
+  "Analytisches Denkvermögen" unless a line shows them.
+- A task her lines do not show stays out, even in a softer word: no "administrative Aufgaben" or "Administration"
+  without a line about it (keeping customer data in the CRM is data upkeep, say that).
+- A job whose title says Junior: never "langjährige" or "umfassende" experience; say what she did.
+- Never a new tool, task, number, employer, level or result. Omit `stations` of a station to keep its bullets as
+  they are.
 
 ## Keywords (keywords.json)
 
-The requirements you read from the ad, each with her match:
+The app's table (section 7) is the list. Write only what it lacks: a requirement of the ad that the table does not
+name, or a table term where you can cite the line of her files that shows it (copied exactly); a line that is not in
+her files never counts. Without a table, the requirements you read from the ad, each with her match:
 ```json
 {"requirements": [
   {"term": "Angebotserstellung", "kind": "task | skill | tool | language | degree | other", "must": true,
@@ -198,9 +242,20 @@ A note's `sentence` must be copied exactly from the letter or the CV change, so 
 for what the ad asks and her files do not answer (for example whether she wrote offers herself); they go to her
 profile interview and never stop anything. Do not write about your task or these rules in the letter.
 
+## Form answers (answers.json)
+
+Two answers for the application form, formal German, 60 to 120 words each, from her files and the ad only, with
+the same rules as the letter (no new fact, what she lacks only as what she wants to learn, her language level as
+in her profile, no em dash): `warum` for "Warum möchten Sie bei uns arbeiten?" (what the ad says about the
+employer and the job, linked to her) and `qualifikation` for "Was qualifiziert Sie für diese Stelle?" (her
+must-haves with stations or results). Not a copy of letter sentences.
+```json
+{"warum": "...", "qualifikation": "..."}
+```
+
 ## Finish
 
-Without tools (the app's usual way): your whole reply is the four files, each as a line `=== letter.json ===`
-(then `cv_changes.json`, `keywords.json`, `notes.json`) followed by its JSON, and nothing else. With the Write tool:
-four Write calls in the same turn, then one line: "written". When the ad text is missing or unreadable, or a
+Without tools (the app's usual way): your whole reply is the five files, each as a line `=== letter.json ===`
+(then `cv_changes.json`, `keywords.json`, `notes.json`, `answers.json`) followed by its JSON, and nothing else. With
+the Write tool: five Write calls in the same turn, then one line: "written". When the ad text is missing or unreadable, or a
 knock-out applies, answer only "stopped: <reason>" and give no files.
