@@ -35,7 +35,12 @@ _CONTACT_WORDS = re.compile(r"ansprechpart|kontakt|recruit|personal|human resour
                             r"meld dich|wende dich|wenden sie sich|ihr weg zu uns|interesse", re.I)
 _NOT_APPLY = re.compile(r"^(?:datenschutz|privacy|dsb|noreply|no-reply|presse|press|newsletter|support|webmaster|info@?"
                         r"(?=.*datenschutz))", re.I)
-_PRIVACY_NEAR = re.compile(r"datenschutz|privacy|dsgvo|betroffenenrecht", re.I)
+_HELP_NEAR = re.compile(r"bei fragen|fragen zum|r(?:ü|ue)ckfragen|hilft (?:dir|ihnen)|erreichst (?:du )?uns|"
+                        r"erreichen sie uns", re.I)
+_PRIVACY_NEAR = re.compile(r"datenschutz|privacy|dsgvo|betroffenenrecht|"
+                           # the disability representative or works council takes no applications (an employer,
+                           # 2026-12-18: "Die Schwerbehindertenvertretung ( sbv@beispiel.example ) unterstützt Dich")
+                           r"schwerbehindertenvertret|\bsbv\b|betriebsrat|gleichstellungsbeauftragt", re.I)
 
 
 def clean_address(value: object) -> str:
@@ -49,7 +54,7 @@ def email_in_text(text: object) -> tuple[str, str]:
     """(address, how): an address with a word about applying near it, else one in a contact block. Privacy, press
     and no-reply addresses never count; ("", "") when there is none."""
     value = " ".join(str(text or "").split())
-    contact = ""
+    contact = near = ""
     for match in _ANY_ADDRESS.finditer(value):
         address = clean_address(match.group(0))
         if not address or _NOT_APPLY.match(address):
@@ -57,10 +62,20 @@ def email_in_text(text: object) -> tuple[str, str]:
         before, after = value[max(0, match.start() - 120):match.start()], value[match.end():match.end() + 40]
         if _PRIVACY_NEAR.search(before[-40:]):
             continue
-        if _APPLY_WORDS.search(before + " " + after):
+        # A help line for questions is no application address (an employer, 2026-12-18: "HR Services hilft Dir bei
+        # Fragen zum Bewerbungsprozess ... per E-Mail über hr-hilfe@..."), nor a word cut in two before it ("ü ber").
+        if _HELP_NEAR.search(before[-120:]) or re.search(r"(?:^|\s)\w$", before):
+            continue
+        # An address after the words about applying wins over one that only stands before them (an employer,
+        # 2026-12-18: "Kontakt Erika Beispiel e.beispiel@... Bewirb dich gerne unter: bewerbung@...").
+        if _APPLY_WORDS.search(before[-80:]):
             return address, "application address in the ad"
+        if not near and _APPLY_WORDS.search(before + " " + after):
+            near = address
         if not contact and _CONTACT_WORDS.search(value[max(0, match.start() - 160):match.start()] + " " + after):
             contact = address
+    if near:
+        return near, "application address in the ad"
     return (contact, "contact in the ad") if contact else ("", "")
 
 
@@ -178,6 +193,13 @@ def classify(manifest: Mapping[str, Any], ad_text: object = "") -> tuple[str, st
         # Kept only when no form was found to go on to (the extension on the employer's page, or the employer's
         # career page here): then the draft, never both.
         return "email", stored, str(manifest.get("apply_email_source") or "the address found for this job")
+    if external and JOB_BOARD.search(urlsplit(external).netloc.lower()):
+        # The partner link is only a job board (XING) and the ad names its own application address (real run
+        # 2026-12-18, an employer: "senden Sie Ihre Bewerbungsunterlagen an karriere@..."; the form session ended in the
+        # company's contact form): the employer's address wins.
+        address, how = email_in_text(ad_text)
+        if address:
+            return "email", address, how
     if external:
         return "form", external, str(manifest.get("external_source") or "the ad's own link (Externe Seite öffnen)")
     for link in links_in_text(ad_text):

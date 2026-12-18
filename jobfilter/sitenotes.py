@@ -77,7 +77,7 @@ def backfill(folder: Path) -> list[str]:
         pair = note_from(result)
         if pair and not result.get("skipped") and pair[0] not in notes:
             notes[pair[0]] = {**pair[1], "seen": time.strftime("%Y-%m-%d", time.localtime(path.stat().st_mtime)),
-                              "job": path.parent.name.split("_")[0]}
+                              "job": _job_id(path.parent)}
             found.append(pair[0])
     if found:
         save(folder, notes)
@@ -87,10 +87,18 @@ def backfill(folder: Path) -> list[str]:
 def lookup(folder: Path, url: object, today: float | None = None) -> dict[str, Any] | None:
     """The note for this link's domain while it is fresh (30 days), else None."""
     note = load(folder).get(domain(url))
-    if not note:
+    if not note or note.get("need") == "cookie":   # cookie banners are accepted since 2026-12-17: never a reason to skip
         return None
     try:
         age = ((today or time.time()) - time.mktime(time.strptime(str(note.get("seen")), "%Y-%m-%d"))) / 86400
     except ValueError:
         age = 0
     return note if age <= DAYS else None
+
+
+def _job_id(folder: Path) -> str:
+    """The application ID of a package folder, from its application.json (folders are named "Company - Job")."""
+    try:
+        return str(json.loads((Path(folder) / "application.json").read_text(encoding="utf-8-sig")).get("application_id") or "")
+    except (OSError, ValueError):
+        return Path(folder).name.split("_")[0]

@@ -33,7 +33,7 @@ STOPS = {"send", "consent", "cookie", "captcha", "login", "account", "question",
          "not_found", "found",
          "unavailable", "limit", "sent"}
 WHY = {"consent": "a consent box is waiting for you",
-       "cookie": "the website's cookie banner offers only \"accept all\"; choose yourself", "captcha": "a CAPTCHA", "login": "a login",
+       "cookie": "the website's cookie banner could not be closed; close it yourself", "captcha": "a CAPTCHA", "login": "a login",
        "account": "an account", "question": "a required question has no answer in your files",
        "permission": "Chrome asked for a permission; allow it once", "error": "the form could not be filled",
        "no_form": "no form was found on the page", "timeout": "the form took too long",

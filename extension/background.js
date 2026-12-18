@@ -26,10 +26,16 @@ const GO = /^http:\/\/(?:127\.0\.0\.1|localhost):\d+\/go\/([0-9a-f]{6,40})(?:[?#
 
 async function session(key, fallback) { return (await chrome.storage.session.get({ [key]: fallback }))[key]; }
 async function tabsState() { return session('tabs', {}); }
-async function saveEntry(tabId, entry) {
-  const tabs = await tabsState();
-  if (entry) tabs[tabId] = entry; else delete tabs[tabId];
-  await chrome.storage.session.set({ tabs });
+// One save after the other: two at the same moment read the same state and the later one lost the earlier one's tab.
+let saving = Promise.resolve();
+function saveEntry(tabId, entry) {
+  const next = saving.then(async () => {
+    const tabs = await tabsState();
+    if (entry) tabs[tabId] = entry; else delete tabs[tabId];
+    await chrome.storage.session.set({ tabs });
+  });
+  saving = next.catch(() => {});
+  return next;
 }
 
 // Hosts of the open applications, cached for two minutes: any other page is left alone at once.
@@ -47,6 +53,8 @@ async function knownHosts() {
 }
 
 // The jobfilter window registers itself through relay.js; results are handed to it there.
+const grownAt = new Map();
+const sendingNow = new Set();
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (!message) return;
   if (message.type === 'jf-panel-chat') {
@@ -143,7 +151,13 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message.type === 'jf-app-ready') registerApp(sender.tab.id);
   if (message.type === 'jf-contact') onContact(sender.tab.id, message);
   if (message.type === 'jf-fields-grown') handle(sender.tab.id, 0, true);
-  if (message.type === 'jf-files-grown') handle(sender.tab.id, 0, true, true);
+  if (message.type === 'jf-files-grown') {
+    // At most three refills per tab in two minutes (the upload loop of 2026-12-18).
+    const tabId = sender.tab.id;
+    const now = Date.now();
+    const recent = (grownAt.get(tabId) || []).filter((at) => now - at < 120000);
+    if (recent.length < 3) { recent.push(now); grownAt.set(tabId, recent); handle(tabId, 0, true, true); }
+  }
   if (message.type === 'jf-observe' && message.id && message.field) {
     toApp({ action: 'observe', id: String(message.id), page: String(message.page || ''), fields: [message.field] });
   }
@@ -252,8 +266,13 @@ async function onAppMessage(payload) {
   if (payload.action === 'send') {
     const pkgId = String(payload.id || '');
     const requestId = String(payload.requestId || '');
+    // HQ, release 10: checked and marked before any await, so two copies of one request (or two requests for one
+    // job) arriving together can never both reach the Send button.
+    if (!pkgId || !requestId || sendingNow.has(requestId) || sendingNow.has(`job:${pkgId}`)) return;
+    sendingNow.add(requestId); sendingNow.add(`job:${pkgId}`);
+    setTimeout(() => sendingNow.delete(`job:${pkgId}`), 10 * 60 * 1000);
     const done = await session('sendDone', {});
-    if (!pkgId || !requestId || done[requestId]) return;   // one press per request, never twice
+    if (done[requestId]) return;   // one press per request, never twice
     done[requestId] = Date.now();
     await chrome.storage.session.set({ sendDone: done });
     let tabId = 0;
@@ -546,7 +565,10 @@ function watchFiles() {
   window.__jfFileWatcher = true;
   const signature = () => (window.__jfFiller?.scan().fields || [])
     .filter((field) => field.kind === 'file')
-    .map((field) => JSON.stringify([field.id, field.label, field.required, field.accept, field.selectedFiles || []])).join('|');
+    // New or changed file fields only: the files a field holds are left out, because a portal that reads the CV
+    // (SmartRecruiters, 2026-12-18) re-renders its box after every upload, and the upload then ran again and again,
+    // each time resetting what had been corrected in the form.
+    .map((field) => JSON.stringify([field.id, field.label, field.required, field.accept])).join('|');
   let previous = signature();
   const started = Date.now();
   const look = () => {
@@ -565,8 +587,30 @@ function watchFiles() {
 
 async function bindGo(tabId, url, id) {
   const app = new URL(url).origin;
-  await saveEntry(tabId, { id, hops: 0, done: {}, asked: {}, questions: {}, fieldSets: {}, bound: true, app });
+  await saveEntry(tabId, { id, hops: 0, done: {}, asked: {}, questions: {}, fieldSets: {}, bound: true, boundAt: Date.now(), app });
   await chrome.storage.session.set({ appOrigin: app });
+  await ownWindow(tabId);
+}
+
+// Every job opens in a window of its own (Farzad, 2026-12-18: the forms to send got lost among the tabs of earlier
+// runs). A tab in a tab group (Claude in Chrome's) is moved with its whole group, so Claude keeps reaching it; a
+// window that holds only this group stays as it is. Never moved: a group that also holds another job's tab.
+async function ownWindow(tabId) {
+  try {
+    const tab = await chrome.tabs.get(tabId);
+    const others = (await chrome.tabs.query({ windowId: tab.windowId })).filter((item) => item.id !== tabId);
+    const grouped = tab.groupId !== undefined && tab.groupId !== -1;
+    const outside = others.filter((item) => !grouped || item.groupId !== tab.groupId);
+    if (!outside.length) return;
+    if (!grouped) { await chrome.windows.create({ tabId, focused: false }); return; }
+    const tabs = await tabsState();
+    const mixed = others.some((item) => item.groupId === tab.groupId && tabs[item.id] && tabs[item.id].id && tabs[item.id].id !== tabs[tabId].id);
+    if (mixed) return;
+    const fresh = await chrome.windows.create({ focused: false });
+    const blank = (fresh.tabs || []).map((item) => item.id);
+    await chrome.tabGroups.move(tab.groupId, { windowId: fresh.id, index: -1 });
+    for (const id of blank) await chrome.tabs.remove(id).catch(() => {});
+  } catch (error) { /* the tab stays where it is */ }
 }
 
 // The go page sends its whole address as referrer: the form's first page names the package even when the tab's own
@@ -578,6 +622,35 @@ async function boundByReferrer(tabId) {
     if (!go) return null;
     await bindGo(tabId, found.result, go[1]);
     return (await tabsState())[tabId] || null;
+  } catch (error) { return null; }
+}
+
+// A job board can open the employer's form in a tab that names no opener (XING, 2026-12-17): the form then belongs to
+// the job whose tab it came from. Only in the uploads mode, only within the tab group of Claude in Chrome, only when
+// the page names that tab's site as the page it came from, and only for the job bound last (one form after the other).
+async function boundByGroup(tab) {
+  try {
+    if (tab.groupId === undefined || tab.groupId === -1) return null;
+    const data = await JFCore.loadData();
+    if (data.mode !== 'uploads') return null;
+    const tabs = await tabsState();
+    const near = (await chrome.tabs.query({ groupId: tab.groupId }))
+      .filter((other) => other.id !== tab.id && tabs[other.id] && tabs[other.id].bound)
+      .sort((a, b) => Number(tabs[b.id].boundAt || 0) - Number(tabs[a.id].boundAt || 0));
+    const from = near[0];
+    if (!from || Date.now() - Number(tabs[from.id].boundAt || 0) > 20 * 60 * 1000) return null;
+    const [found] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: () => document.referrer });
+    const origin = (address) => { try { return new URL(address).hostname; } catch (error) { return ''; } };
+    const came = origin(String(found && found.result || ''));
+    // A page opened with no referrer at all (Workday after yourfirm, real run 2026-12-18: the form got no uploads)
+    // still belongs to the job bound last in the group, if that was bound in the last 10 minutes.
+    const fresh = Date.now() - Number(tabs[from.id].boundAt || 0) <= 10 * 60 * 1000;
+    if (came ? came !== origin(from.url || '') : !fresh) return null;
+    const parent = tabs[from.id];
+    const entry = { id: parent.id, hops: parent.hops, done: {}, asked: {}, questions: {}, fieldSets: {}, bound: true,
+      boundAt: parent.boundAt, app: parent.app };
+    await saveEntry(tab.id, entry);
+    return entry;
   } catch (error) { return null; }
 }
 
@@ -616,8 +689,55 @@ async function uploadsOnly(tab, entry, pkg, data, page) {
   await reportToApp(entry, { id: pkg.id, page, inventory: true, uploads: report, empty, notes });
   await badge('done', ['jobfilter uploads: done', ...lines, ...notes].join('\n'));
   entry.done[page] = true;
+  if (report.some((item) => item.files.length)) entry.uploaded = true;   // this tab holds the job's form
+  // The form, not Claude's empty "New Tab", is what the person sees first in the job's window (2026-12-18).
+  if (entry.uploaded) chrome.tabs.update(tabId, { active: true }).catch(() => {});
   await saveEntry(tabId, entry);
 }
+
+// Sent: the tab that held the job's form shows the employer's confirmation ("Vielen Dank für Ihre Bewerbung", "Wir
+// haben Ihre Bewerbung erhalten"): the app records the job as sent with that text and the tab closes (Farzad,
+// 2026-12-18). Looked at when a page of such a tab loads and every 30 seconds (a confirmation without a new page).
+const SENT = /(?:vielen dank|danke)(?: dir| ihnen)? f(?:ü|ue)r (?:ihre|deine) bewerbung|(?:wir haben|haben wir) (?:ihre|deine) bewerbung (?:erhalten|bekommen)|(?:ihre|deine) bewerbung (?:wurde |ist )?(?:erfolgreich )?(?:versendet|verschickt|eingegangen|übermittelt|uebermittelt|abgeschickt|gesendet|eingereicht)|bewerbung erfolgreich (?:versendet|gesendet|eingereicht|übermittelt)|thank you for (?:applying|your application)|(?:your )?application (?:has been|was) (?:successfully )?(?:submitted|received|sent)|we(?:'ve| have) received your application/i;
+async function checkSent(tabId) {
+  const entry = (await tabsState())[tabId];
+  if (!entry || !entry.id || !entry.uploaded || entry.sentSeen) return;
+  let seen = null;
+  try {
+    const [found] = await chrome.scripting.executeScript({ target: { tabId }, func: () => {
+      const visible = Array.from(document.querySelectorAll('input[type="file"], button[type="submit"], input[type="submit"]'))
+        .filter((el) => el.offsetParent !== null).length;
+      return { text: `${document.title}\n${String(document.body ? document.body.innerText : '').slice(0, 5000)}`, visible };
+    } });
+    seen = found && found.result;
+  } catch (error) { return; }
+  const match = seen && SENT.exec(seen.text);
+  if (!match || seen.visible > 2) return;   // a form still on the page: an intro line, not the confirmation
+  entry.sentSeen = true;
+  await saveEntry(tabId, entry);
+  const tab = await chrome.tabs.get(tabId).catch(() => null);
+  const line = seen.text.split('\n').find((text) => SENT.test(text)) || match[0];
+  await reportToApp(entry, { id: entry.id, sent_seen: true, confirmation: line.trim().slice(0, 250), page: tab ? tab.url : '' });
+  setTimeout(() => closeSent(tabId, entry.id).catch(() => {}), 4000);
+}
+
+// A sent job's window closes with it (Farzad, 2026-12-18): every other tab of that window is this job's, empty
+// ("New Tab"), or the app's own page; a window that holds another job keeps it, and only the sent tab closes.
+async function closeSent(tabId, jobId) {
+  const tab = await chrome.tabs.get(tabId);
+  const tabs = await tabsState();
+  const others = (await chrome.tabs.query({ windowId: tab.windowId })).filter((item) => item.id !== tabId);
+  const spare = (item) => /^(?:chrome:\/\/newtab|about:blank|chrome:\/\/new-tab-page|http:\/\/(?:127\.0\.0\.1|localhost):)/.test(item.url || item.pendingUrl || '')
+    || (tabs[item.id] && tabs[item.id].id === jobId);
+  if (others.length && others.every(spare)) await chrome.windows.remove(tab.windowId);
+  else await chrome.tabs.remove(tabId);
+}
+chrome.alarms.create('jf-sent', { periodInMinutes: 0.5 });
+chrome.alarms.onAlarm.addListener(async (alarm) => {
+  if (alarm.name !== 'jf-sent') return;
+  const tabs = await tabsState();
+  for (const tabId of Object.keys(tabs)) if (tabs[tabId] && tabs[tabId].uploaded && !tabs[tabId].sentSeen) checkSent(Number(tabId));
+});
 
 async function missingPackage(tab, entry, page) {
   entry.missing = entry.missing || {};
@@ -655,9 +775,19 @@ async function onContact(tabId, found) {
 }
 
 const pendingFileScan = new Set();
+const pendingLoad = new Set();   // a page that loaded again while this extension was still busy with it
+// True for a document this extension has not worked on yet: the page was loaded again (fix of 2026-12-17: declining
+// the cookies reloaded an employer's form, the files were gone and never attached again).
+async function freshDocument(tabId) {
+  try {
+    const [found] = await chrome.scripting.executeScript({ target: { tabId }, func: () => !window.__jfFileWatcher });
+    return Boolean(found && found.result);
+  } catch (error) { return false; }
+}
 async function handle(tabId, attempt = 0, refill = false, documentsReady = false) {
   if (busy.has(tabId)) {
     if (documentsReady) pendingFileScan.add(tabId);
+    else if (!refill) pendingLoad.add(tabId);
     return null;
   }
   busy.add(tabId);
@@ -675,7 +805,7 @@ async function handle(tabId, attempt = 0, refill = false, documentsReady = false
       await bindGo(tabId, tab.url, go[1]);
       return;
     }
-    let entry = (await tabsState())[tabId] || await boundByReferrer(tabId);
+    let entry = (await tabsState())[tabId] || await boundByReferrer(tabId) || await boundByGroup(tab);
     if (documentsReady && entry) {
       entry.done = {}; entry.asked = {}; entry.fieldSets = {};
     } else if (refill && entry && Date.now() - Number(entry.lastRefill || 0) < 5000) return;
@@ -705,6 +835,7 @@ async function handle(tabId, attempt = 0, refill = false, documentsReady = false
       await missingPackage(tab, entry, page);
       return;
     }
+    if (pkg && data.mode === 'uploads' && entry.done[page] && !refill && await freshDocument(tabId)) delete entry.done[page];
     if (!pkg || (entry.done[page] && !refill)) return;
     entry.asked = entry.asked || {};
     entry.questions = entry.questions || {};
@@ -812,7 +943,8 @@ async function handle(tabId, attempt = 0, refill = false, documentsReady = false
     /* pages the browser protects (store, settings) cannot be read: nothing to do */
   } finally {
     busy.delete(tabId);
-    if (pendingFileScan.delete(tabId)) handle(tabId, 0, true, true).catch(() => {});
+    if (pendingFileScan.delete(tabId)) { pendingLoad.delete(tabId); handle(tabId, 0, true, true).catch(() => {}); }
+    else if (pendingLoad.delete(tabId)) handle(tabId).catch(() => {});
   }
   if (retry) { await sleep(RETRY_MS[attempt]); return handle(tabId, attempt + 1); }
   // The letter became ready while this fill ran on older data: fill once more, now with the letter.
@@ -844,14 +976,19 @@ function toPanel(tabId, pkg, fields) {
 chrome.tabs.onUpdated.addListener((tabId, info) => {
   const go = GO.exec(info.url || '');
   if (go) bindGo(tabId, info.url, go[1]);
-  if (info.status === 'complete') handle(tabId);
+  if (info.status === 'complete') {
+    handle(tabId);
+    setTimeout(() => checkSent(tabId), 2000);
+    // The tab can join Claude's tab group a moment after its page is complete: looked at once more, a no-op when done.
+    setTimeout(async () => { if (!(await tabsState())[tabId]) handle(tabId); }, 2500);
+  }
 });
 // A form that opens in a new tab keeps the application of the tab it came from.
 chrome.tabs.onCreated.addListener(async (tab) => {
   if (!tab.openerTabId) return;
   const parent = (await tabsState())[tab.openerTabId];
   if (parent) await saveEntry(tab.id, { id: parent.id, hops: parent.hops, done: {}, asked: {}, questions: {}, fieldSets: {},
-    bound: Boolean(parent.bound), app: parent.app });
+    bound: Boolean(parent.bound), boundAt: parent.boundAt, app: parent.app });
 });
 chrome.tabs.onRemoved.addListener((tabId) => { saveEntry(tabId, null); });
 

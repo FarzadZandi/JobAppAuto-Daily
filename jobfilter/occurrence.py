@@ -128,6 +128,51 @@ def _headline_title(term: str, line: str, title: str) -> bool:
     return False
 
 
+_YOUR = re.compile(r"\b(?:ihr|ihre|ihres|ihrem|ihren|ihrer|eure[rmns]?|euer|dein\w*)\s+(?:[a-zäöüß-]+\s+){0,2}?([a-zäöüß-]+)", re.I)
+
+
+def _employers_own(term: str, line: str) -> bool:
+    """The term names the employer's own thing, not her experience: "Ihres Einkaufs", "Ihrem Vertriebsteam", "Ihre
+    globale Beschaffung" (2026-12-18, an employer: a sentence about the employer's purchasing blocked a true letter)."""
+    words = [word for word in re.findall(r"[a-zäöüß]+", fold(term)) if len(word) >= 5]
+    if not words:
+        return False
+    for match in _YOUR.finditer(fold(line)):
+        span = fold(line)[match.start():match.end()]
+        if any(re.search(rf"(?<![a-z]){re.escape(word[:5])}", span) for word in words):
+            return True
+    return False
+
+
+_MOTIVE = re.compile(r"\b(?:reizt mich|mich reizt|spricht mich|mich spricht|begeistert mich|mich begeistert|interessiert mich|"
+                     r"mich interessiert|ueberzeugt mich|mich ueberzeugt|gefaellt mir|mir gefaellt|interessiere ich mich|"
+                     r"ich interessiere mich|ich begeistere mich|begeistere ich mich)\b")
+_DEEDS = (r"(?:habe|hatte|war|bin|arbeitete|verantwortete|leitete|betreute|fuehrte|entwickelte|baute|steuerte|"
+          r"koordinierte|setzte|analysierte|begleitete|erstellte|pflegte|gewann|verhandelte|bearbeitete|organisierte)")
+_OWN_DEED = re.compile(rf"\b(?:ich|mein\w*)\b[^.!?]{{0,80}}\b{_DEEDS}\b|\b{_DEEDS}\s+ich\b")
+
+
+def _motive(line: str) -> bool:
+    """A sentence on why this job or employer appeals to her ("Mich spricht an, dass Beispiel Media ...") names the
+    employer's things, not her experience (2026-12-18, an employer: "Medien" blocked a true letter). A sentence that also
+    says what she did is classed as before."""
+    folded = fold(line)
+    # The employer as the subject ("Dass Sie Kunden vom Vertragsabschluss bis zum Betriebsstart begleiten, ...",
+    # 2026-12-18, an employer): the polite "Sie" or "Ihnen" inside the sentence, never at its start.
+    employer_subject = bool(re.search(r"(?:\bdass|\bwie|\bweil|\bwo|,)\s+Sie\b|\S\s+(?:Sie|Ihnen)\b", str(line)))
+    return bool(_MOTIVE.search(folded) or employer_subject) and not _OWN_DEED.search(folded)
+
+
+_SELF = re.compile(r"\b(?:ich|mein\w*|mir)\b")
+
+
+def _speaks_of_herself(line: str) -> bool:
+    """HQ, release 10: the employer and motive exceptions hold only for a sentence that says nothing of her beyond the
+    motive words. "Gern bringe ich meine SAP-Erfahrung bei Ihnen ein" and "Dass Sie auf SAP setzen, passt zu meiner
+    SAP-Praxis" name her experience and are checked as claims."""
+    return bool(_SELF.search(_MOTIVE.sub(" ", fold(line))))
+
+
 def classify(row: Mapping[str, Any], line: str, *, title: str = "") -> str:
     """The class of the term's occurrence in one CV line or letter sentence: decided in the clause that holds the
     term, so "übertragbar" or "möchte" in another clause of the line does not change it."""
@@ -183,6 +228,8 @@ def _classify(row: Mapping[str, Any], line: str, *, title: str = "") -> str:
         return "requirement_or_title"   # the ad's own requirement, or the job title standing alone
     if title and _headline_title(term, line, title):
         return "requirement_or_title"   # a CV headline part that is the job title (ad typos and -in forms aside)
+    if (_employers_own(term, line) or _motive(line)) and not _speaks_of_herself(line):
+        return "requirement_or_title"   # the employer's own thing ("die globale Ausrichtung Ihres Einkaufs")
     if row.get("may_claim_qualification") is False:
         if found_exact or (claims_subject and not actual) or (actual and TRANSFER.search(line)):
             return "unsupported_claim"
@@ -218,11 +265,37 @@ def covered(row: Mapping[str, Any], lines: Iterable[str], *, title: str = "") ->
     return best(row, lines, title=title) in COVERED
 
 
+def in_her_records(row: Mapping[str, Any], line: str, her_text: str = "", basic_text: str = "") -> bool:
+    """2026-12-17 (real run, Floeter): the table called "KI", "Content" and "Wachstum" missing although her confirmed
+    facts name the KI thesis, the content strategy and the growth strategy, and blocked a true CV. A term is no
+    invented experience when her own confirmed records carry it:
+    - the wording found in the line (the term, its canonical name or a synonym) stands in her applied records; or
+    - the line only holds the term's words apart ("Digital Marketing ... Content-Strategie" for "Content-Marketing"),
+      and each of these words stands in her applied records; or
+    - it stands only in her basic knowledge and the line says basic knowledge.
+    A term her records do not carry stays an unsupported claim (the exact "Content-Marketing", "E-Commerce")."""
+    if row.get("may_claim_qualification") is False:
+        return False
+    names = [str(name) for name in [row.get("term"), row.get("canonical"), *(row.get("synonyms") or [])] if name]
+    in_line = [name for name in names if exact(name, line)]
+    if her_text and any(exact(name, her_text) for name in in_line):
+        return True
+    if basic_text and BASIC.search(line) and any(exact(name, basic_text) for name in in_line):
+        return True
+    if her_text and not in_line:
+        words = _content_words(row.get("term"))
+        folded = fold(her_text)
+        return len(words) >= 2 and all(re.search(rf"(?<!\w){re.escape(word[:max(SHORT, len(word) - 3)])}", folded)
+                                       for word in words)
+    return False
+
+
 def unsupported(rows: Sequence[Mapping[str, Any]], lines: Iterable[str], *, title: str = "",
-                documented_lines: Iterable[str] = ()) -> list[str]:
-    """The lines that write a term as her experience although the frozen table does not allow it."""
+                documented_lines: Iterable[str] = (), her_text: str = "", basic_text: str = "") -> list[str]:
+    """The lines that write a term as her experience although neither the frozen table nor her own confirmed records
+    allow it."""
     lines = [str(line) for line in lines]
     documented = {fold(line).strip(" .") for line in documented_lines}
     return [f"{row.get('term')}: {line}" for row in rows for line, kind in occurrences(row, lines, title=title)
-            if kind == "unsupported_claim" and (row.get("may_claim_qualification") is False
-                                               or fold(line).strip(" .") not in documented)]
+            if kind == "unsupported_claim" and not in_her_records(row, line, her_text, basic_text)
+            and (row.get("may_claim_qualification") is False or fold(line).strip(" .") not in documented)]

@@ -819,7 +819,8 @@ def far_from_targets(title: str, ad: str, bg: Background | None) -> Verdict | No
 AGENCY_NAME = re.compile(r"personaldienst|personalvermittlung|personalservice|personalberatung|personal ?leasing|"
                          r"zeitarbeit|arbeitnehmerueberlassung|personalmanagement|staffing|recruiting|"
                          r"personal(?:partner|kontor|werk)|\bpersonal\b")
-AGENCY_TEXT = re.compile(r"fuer unseren kunden|fuer einen unserer kunden|im auftrag unsere[rs]? (?:kunden|mandanten)|"
+AGENCY_TEXT = re.compile(r"fuer unseren kunden|fuer unsere (?:\w+ ){0,2}kunden (?:mit sitz |aus |in )[^.!?]{0,60}suchen wir|"
+                         r"fuer einen unserer kunden|im auftrag unsere[rs]? (?:kunden|mandanten)|"
                          r"unser(?:e)? (?:kunde|kundin|mandant)\b|unseres mandanten|arbeitnehmerueberlassung|"
                          r"personalvermittlung|direktvermittlung|personaldienstleist\w*|zeitarbeit\w*|"
                          r"uebernahme (?:durch|beim|bei unserem) kunden|einsatz bei unserem kunden|"
@@ -831,7 +832,11 @@ def is_agency(employer: str, text: str = "", names: Iterable[str] = ()) -> bool:
     folded = fold(employer or "")
     if any(fold(name).strip() and fold(name).strip() in folded for name in names):
         return True
-    return bool(AGENCY_NAME.search(folded) or AGENCY_TEXT.search(fold(text or "")[:4000]))
+    # Soft hyphens hide words ("Personal\u00advermittlung"). The Arbeitsagentur's own label "Stelle im Rahmen der
+    # Personalvermittlung" does not count: direct employers carry it too (fix of 2026-12-17).
+    plain = fold(str(text or "").replace("\u00ad", ""))
+    plain = re.sub(r"stelle im rahmen der (?:personalvermittlung|arbeitnehmerueberlassung)", " ", plain)
+    return bool(AGENCY_NAME.search(folded) or AGENCY_TEXT.search(plain[:4000]))
 
 
 LEGAL_FORM = re.compile(r"\b(?:gmbh|ag|se|kg|kgaa|ohg|ug|e\.?\s?v\.?|mbh|co\.?|ltd\.?|inc\.?|haftungsbeschraenkt|"
@@ -857,7 +862,10 @@ class AgencyCap:
         employer = str(getattr(job, "employer", "") or "")
         flagged = bool(getattr(job, "staffing_agency", False))
         if flagged or is_agency(employer, str(getattr(job, "full_text", "") or ""), self.names):
-            return employer_key(employer) or employer
+            # "Muster Personal Germany", "Muster Personal Industrie" and "Muster Personal Office & Management" are one agency.
+            listed = next((fold(name).strip() for name in self.names
+                           if fold(name).strip() and fold(name).strip() in fold(employer)), "")
+            return listed or employer_key(employer) or employer
         return ""
 
     def refuse(self, job: Any) -> str:

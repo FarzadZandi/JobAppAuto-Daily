@@ -97,7 +97,8 @@ def remember(folder: Path, application_id: str, questions: Iterable[Mapping[str,
 
 
 SOURCES = ("person.", "answers.", "free_text", "letter_text")
-NOT_QUESTIONS = re.compile(r"\b(vorname|nachname|name|e-?mail|telefon|phone|mobil|stra(?:ß|ss)e|adresse|anschrift|plz|"
+NOT_QUESTIONS = re.compile(r"\b(vorname|nachname|name|e-?mail|telefon(?:nummer)?|rufnummer|"
+                           r"(?:l(?:ä|ae)nder)?vorwahl|phone|mobil(?:nummer|telefon)?|handy(?:nummer)?|stra(?:ß|ss)e|adresse|anschrift|plz|"
                            r"postleitzahl|ort|stadt|wohnort|land|anrede|titel|lebenslauf|anschreiben|anlage\w*|"
                            r"datei\w*|upload\w*|dokument\w*|zeugnis\w*|cv|resume)\b", re.I)
 

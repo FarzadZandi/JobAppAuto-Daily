@@ -317,7 +317,10 @@ def fit_ad(ad: str, limit: int = FIT_AD_CHARS) -> str:
     return "\n\n".join(parts)[:limit]
 
 
-def distance_rule(config, location: str) -> str:
+OFFERS_REMOTE = re.compile(r"\bremote|home[\s\u00ad-]?office|mobile[sn]? arbeiten|telearbeit|deutschlandweit|bundesweit", re.I)
+
+
+def distance_rule(config, location: str, ad: str = "") -> str:
     """A job farther than her searches reach (her town and radius, the larger towns with 25 km each), unless it is
     remote and she works remote; "" when it is near or the place is unknown."""
     try:
@@ -330,12 +333,18 @@ def distance_rule(config, location: str) -> str:
         if not home or not radius or not location:
             return ""
         reach = max([radius] + [distance(home, where_is(name)) + TOWN_RADIUS for name in towns_near(home, radius, own=town)])
+        # Her own number of kilometres when config.yaml has it (chance_weights: {onsite_km: 80}): the Jobsuche only
+        # offers steps (100), so a search reaches farther than she said.
+        own = (getattr(config, "chance_weights", None) or {}).get("onsite_km")
+        reach = min(reach, float(own)) if own else reach
         km = enrich_location(str(location), home).distance_from_home_km
     except Exception:  # noqa: BLE001 - no rule without the place list
         return ""
     if km is None or km <= reach + 10:
         return ""
-    if str(getattr(config, "remote", "") or "") == "yes" or urls.get("remote"):
+    # Her yes to remote work lets a far job pass only when its ad offers it (fix of 2026-12-17: before, every far job
+    # passed as soon as remote was on).
+    if (str(getattr(config, "remote", "") or "") == "yes" or urls.get("remote")) and (not ad or OFFERS_REMOTE.search(ad)):
         return ""
     return f"{int(km)} km from {town}, farther than your searches reach ({int(reach)} km)"
 
@@ -488,7 +497,7 @@ def check(folder: Path, config, *, runner: Callable[..., Any] | None = None, ask
     knock = knockout_rule(config, text)
     soft = knock if knock.startswith("review:") else ""
     reason = rule_skip(config, title, employer, text, str(manifest.get("primary_cv_family") or ""), cv) \
-        or ("" if soft else knock) or distance_rule(config, str(manifest.get("location") or ""))
+        or ("" if soft else knock) or distance_rule(config, str(manifest.get("location") or ""), text)
     earlier = _json_file(folder / "fit_check.json")
     same = earlier.get("key") == key or (not earlier.get("key") and earlier.get("settings") == settings)
     if reason:

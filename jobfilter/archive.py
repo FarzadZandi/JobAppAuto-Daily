@@ -35,6 +35,7 @@ SHEET = "Bewerbungen"
 HEADERS = (
     "Datum", "Unternehmen", "Position", "Typ", "JD-Sprache", "Score", "Lebenslauf", "Entscheidung",
     "Ergebnis", "Quelle", "Notizen", "CV_Output", "Anschreiben_Output", "ID", "Ort", "Link", "Ordner", "CV_Version",
+    "Stellenanzeige",
 )
 NOT_APPLIED_HEADERS = (
     "Datum", "Unternehmen", "Position", "JD-Sprache", "Score", "Grund", "Anschreiben_Output",
@@ -42,7 +43,7 @@ NOT_APPLIED_HEADERS = (
 WIDTHS = {
     "Datum": 12, "Unternehmen": 28, "Position": 44, "Typ": 12, "JD-Sprache": 11, "Score": 20, "Lebenslauf": 11,
     "Entscheidung": 18, "Ergebnis": 28, "Quelle": 16, "Notizen": 60, "CV_Output": 40, "Anschreiben_Output": 40,
-    "ID": 14, "Ort": 20, "Link": 30, "Ordner": 40, "CV_Version": 14,
+    "ID": 14, "Ort": 20, "Link": 30, "Ordner": 40, "CV_Version": 14, "Stellenanzeige": 60,
 }
 DECISIONS = ("Paket erstellt", "Beworben", "Nicht beworben")
 RESULTS = ("Offen", "Abgelehnt (Formschreiben)", "Abgelehnt, Grund genannt", "Interview", "Angebot")
@@ -55,12 +56,13 @@ LEGEND = (
     ("Entscheidung", "Paket erstellt | Beworben | Nicht beworben. Die Pipeline setzt 'Beworben' erst, wenn die Einreichung bestätigt ist."),
     ("Ergebnis", "Offen | Abgelehnt (Formschreiben) | Abgelehnt, Grund genannt | Interview | Angebot. Wird von Hand gepflegt."),
     ("Quelle", "Woher die Information stammt: Pipeline | E-Mail | Portal."),
-    ("CV_Output", "Text des Lebenslaufs, der für diese Bewerbung angehängt wurde."),
+    ("CV_Output", "Ganzer Text des Lebenslaufs, der für diese Bewerbung angehängt wurde (die Fassung steht in Lebenslauf)."),
     ("Anschreiben_Output", "Text des Anschreibens, das für diese Bewerbung angehängt wurde."),
     ("ID", "Kennung des Bewerbungspakets. Zeilen ohne ID wurden von Hand eingetragen."),
     ("Ordner", "Bei 'Beworben': Ordner mit den eingereichten PDFs. Sonst der Paketordner."),
     ("Regel", "Die Pipeline ändert nie die Spalten Ergebnis, Quelle und Notizen einer vorhandenen Zeile."),
     ("Regel", "Ein Eintrag wird nie gelöscht. Korrekturen kommen in die Spalte Notizen."),
+    ("Stellenanzeige", "Ganzer Text der Stellenanzeige, auf die sich die Bewerbung bezieht."),
     ("CV_Version", "Fassung des Lebenslaufs, die angehängt wurde: die Familie (B01) oder die an die Stelle angepasste Fassung "
                    "(B01-3fa9c2). Jede Änderung mit ihrem Grund steht in cv_tailoring.json im Paketordner."),
 )
@@ -717,10 +719,14 @@ def sync_archive(output_dir: str | Path, archive_dir: str | Path, *, import_from
                 cv_path = folder / str(manifest.get("selected_cv", ""))
                 cv_body = _read_text(cv_text, cv_path)
                 if cv_body:
-                    put("CV_Output", f"{family}\n\n{cv_body}"[:32000])
+                    put("CV_Output", cv_body[:32000])
                 letter_body = _read_text(letter_document_text, letter)
                 if letter_body:
                     put("Anschreiben_Output", letter_body[:32000])
+            if has_letter:
+                ad_full, _ = package_ad_text(folder, archive, application_id)
+                if ad_full:
+                    put("Stellenanzeige", ad_full[:32000])
             date = _local_date(manifest.get("status_updated_at")) if decision == "Beworben" else ""
             if not date and has_letter:
                 date = _letter_date(letter)
@@ -733,6 +739,11 @@ def sync_archive(output_dir: str | Path, archive_dir: str | Path, *, import_from
                 saved += 1
             cell = sheet.cell(row=row, column=columns["Ordner"], value=_relative(shown, archive.parent))
             cell.hyperlink = _relative(shown, archive).replace("\\", "/") if shown.is_relative_to(archive) else None
+        if frozen and has_letter and not value(row, "Stellenanzeige"):
+            # A sent row stays as it was sent; the ad's text is added once (2026-12-18).
+            ad_full, _ = package_ad_text(folder, archive, application_id)
+            if ad_full:
+                put("Stellenanzeige", ad_full[:32000])
         if not is_new and value(row, "Entscheidung") != decision:
             updated += 1
         put("Entscheidung", decision)

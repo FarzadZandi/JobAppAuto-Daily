@@ -104,6 +104,14 @@ def sources(selection: Mapping[str, Any], cv_data: Mapping[str, Any], facts: Map
         for number, line in enumerate(lines):
             result.lines[f"{station_id}:{number}"] = str(line)
             result.station_of[f"{station_id}:{number}"] = station_id
+    # Her CV data's own bullets count too (2026-12-18, Muster Personal: the writer cited "<station>:5", her sixth
+    # line in lebenslauf_daten, while the family CV holds five; the verbatim line was refused as untraced).
+    for station_id, entry in known.items():
+        for number, line in enumerate(entry.get("description") or []):
+            key = f"{station_id}:{number}"
+            if key not in result.lines:
+                result.lines[key] = str(line)
+                result.station_of[key] = station_id
     result.station_titles = {sid: str(item["title"]).strip() for sid, item in known.items()
                              if item.get("section") == "work" and str(item.get("title") or "").strip()}
     result.competency_names = [str(item["name"]).strip() for item in selection.get("competencies") or []
@@ -156,6 +164,11 @@ EQUIVALENCE = re.compile(r"vergleichbar\w*\s+(?:qualifikation|abschluss|ausbildu
                          r"equivalent\s+(?:to|qualification)|comparable\s+qualification", re.I)
 
 
+_ROLE_WORDS = {"manager", "managerin", "mitarbeiter", "mitarbeiterin", "specialist", "spezialist", "spezialistin",
+               "referent", "referentin", "sachbearbeiter", "sachbearbeiterin", "berater", "beraterin", "assistent",
+               "assistentin", "junior", "senior", "und", "for", "the", "der", "die", "das", "im", "in"}
+
+
 def headline_problem(text: str, known: Sources, *, ad_title: str = "") -> str:
     """Only copy her own titles and competency names, or an ad title supported by a station title."""
     from .occurrence import _title_form
@@ -169,6 +182,15 @@ def headline_problem(text: str, known: Sources, *, ad_title: str = "") -> str:
     if ad and ad in {title_form(value) for value in known.station_titles.values()}:
         allowed.add(fold(ad_title))
         allowed.add(fold(re.sub(r"\s*\([mwdx/]+\)\s*$", "", ad_title, flags=re.I)))
+    # The ad title as the target role (2026-12-18, an employer "Digital Marketing Manager" for a co-founder whose titles cover its words
+    # "Business Development & Digital Marketing"): allowed when every subject word of the title is in her own station
+    # titles or competency names; the role word itself (Manager, Mitarbeiter, Specialist ...) is the target, no claim.
+    core = re.sub(r"\s*\([^)]*\)", " ", ad_title or "")
+    words = [w for w in re.findall(r"[\w&+-]{3,}", fold(core)) if w not in _ROLE_WORDS]
+    hers = " ".join(fold(item) for item in [*known.station_titles.values(), *known.competency_names])
+    if words and all(re.search(rf"(?<![\w]){re.escape(w)}", hers) for w in words):
+        base = " ".join(fold(core).split())
+        allowed.update({base, base + "in", re.sub(r"(manager|specialist|spezialist|referent|berater)\b", r"\1in", base)})
     if fold(text) in allowed:
         return ""
     parts = [fold(part) for part in re.split(r"\s*[·|•]\s*|\s+/\s+|\s+[-–]\s+", text)]

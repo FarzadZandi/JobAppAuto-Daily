@@ -10,14 +10,22 @@ Your working folder holds `forms.json` (`mode` and the list `forms`: per form `i
 steps, no commentary. Do the forms one after another, in the order of the list. If one fails, write its result and
 go on with the next.
 
+Browser: when a Chrome tool says several browsers are connected and none is selected, call `list_connected_browsers`
+and then `select_browser` with the `deviceId` of the one whose `isLocal` is true. Never ask, and never pick a browser
+that is not local (another person's computer can be signed in to the same account).
+A tool answer "this call was approved only for 127.0.0.1: the page may have redirected" is no stop: the `go` page
+moved on to the form. Wait two seconds and repeat the same call on the same tab (real send run 2026-12-18 stopped here).
+
 Two helpers share this Chrome: you, and the jobfilter extension. **You never upload a file.** The extension puts the
 CV, the letter and the attachments into every file field by itself and then shows a small box at the bottom right:
 "jobfilter uploads: done" with one line per file field.
 
 For each form:
-1. Open `go` in one tab (it names the job for the extension and goes on to the form by itself after about one
+1. Open `go` in a new tab of its own for every form, never in the tab of an earlier form (it names the job for the extension and goes on to the form by itself after about one
    second). Wait until the employer's page has loaded. Read the page as text first; take a screenshot only when
    the text does not show what a field wants.
+   A cookie banner comes first, before you fill anything (step 7): closing it can load the page again and empty
+   the form. After any reload wait for the box of step 5 again, then read which fields are still filled.
 2. A button that opens the form ("Jetzt bewerben", "Bewerben", "Apply"): click it once. `link_kind` "job board":
    look for the employer's own link ("Zur Bewerbung", "Externe Seite", "Website des Arbeitgebers") and follow it;
    a CAPTCHA there means stop (captcha).
@@ -27,15 +35,38 @@ For each form:
    fill nothing. It ends by writing `find_<id>.json` (`{"found_url": "..."}`, "" when not found). Found: then open
    `found_url` and go on with step 2. Not found: stop, `stopped_at` "not_found", `found_url` "". A login, an
    account or a CAPTCHA on the way: stop as in step 8.
+   Phone number: digits only, never a space, hyphen or bracket in it. One field: `person.phone`. A field with its own
+   country code (a list or a "+49" beside it): choose `person.phone_country_code` there and type
+   `person.phone_national` in the number field. Read the field again after typing; when it shows a space or a
+   missing digit, type it again.
 3. Answer every question of the form beyond name, contact and uploads, from these sources only:
+   - Workday (myworkdayjobs.com): a hidden "Geschäftsbedingungen" checkbox is in the page tree from step 1 on,
+     but it belongs to the later step "Freiwillige Angaben" and never stops step 1: fill and press "Weiter".
+     Fill "Meine Erfahrung" (the extension uploads) and the optional "Bewerbungsfragen" too (salary; language
+     levels from person.german_level / english_level: B2 or C1 is "Fortgeschritten", never "Muttersprache"
+     unless the profile says so). Stop at the step whose visible privacy box must be ticked.
+   - Experience and education rows (a CV reader's "Title", "Company", "From", "To" per row; Workday "Berufserfahrung"):
+     from `person.stations` and `person.education_rows`, the row whose employer or school matches; title, dates
+     (MM/YYYY, or the format the field shows) and place exactly as given there, with source `person.stations`.
+   - Address: "Bundesland" / "State" / "Region" gets `person.state`, or when that is empty the federal state of
+     `person.city` in Germany (Stuttgart: Baden-Württemberg); the birth date gets `person.birth_date`.
    - `person`: salary (`salary`; only if given), earliest start (`start_date`), notice period, work permit
      (`work_authorisation_text`), language levels, relocation, travel, driving licence. "Wie sind Sie auf uns
-     aufmerksam geworden?" and the like: `person.source` (in a list: the closest option, such as "Jobbörse",
-     "Agentur für Arbeit", "Online-Stellenbörse" or "Website"). This is a fact of the job, never left empty while
-     `person.source` is set; a required one is answered with the closest option ("Internet", "Jobportal").
+     aufmerksam geworden?", "Wo haben Sie von uns erfahren?" and the like: in a list, always the first real option
+     (skip a placeholder such as "Bitte wählen"), with source `person.source`; do not read the options or look for a
+     closer one (Farzad, 2026-12-18). A free text box for it gets `person.source`. Never left empty.
      A date field for the start ("Verfügbarkeitsdatum", "Eintrittsdatum", a date picker): `person.start_date_iso`
-     when it is set. Languages: every entry of `person.languages`, one row each when the form allows more rows
+     when it is set. "Haben Sie bereits für uns gearbeitet?" / "Worked for us before?": "Nein" when the employer
+     of the form is not in `person.employers` (her employers), with source `person.employers`; if it is there, it
+     waits for her. A language level is chosen only as the option that matches her level (C1 = "verhandlungssicher"
+     or "fließend"); an option that also says "Muttersprache" is never chosen for a language that is not her mother
+     tongue: it waits for her.
+     Languages: every entry of `person.languages`, one row each when the form allows more rows
      (her native language too).
+     Salary: a field for one amount ("Gehaltsvorstellung", "Gehaltswunsch", "Jahresgehalt") gets
+     `person.salary_number` (digits only, such as 50000), never the sentence of `person.salary`; only a free text
+     box that asks for a sentence gets `person.salary`. A range ("von / bis", "Minimum / Maximum"): "von" gets
+     `person.salary_number`, "bis" gets `person.salary_max_number` (such as 60000).
    - `answers.free_text`: "Warum möchten Sie bei uns arbeiten?", motivation: `warum`; "Was qualifiziert Sie?",
      suitability: `qualifikation`. Paste the text as it is (shorten only to the field's limit, at a sentence end).
    - `answers.known`: the same question answered before; use that answer.
@@ -47,7 +78,8 @@ For each form:
    `letter_text`); without both it is "waiting" with the reason.
 4. A message box ("Nachricht", "Anschreiben", "E-Mail-Text", "Motivation"): put `letter_text` in; replace the
    site's own sample text, never text she typed. Empty `letter_text`: leave it.
-5. File fields: do not touch them. On every page that has one, wait until the box says "jobfilter uploads: done"
+5. Look for the box before you type into the text fields of a page with file fields: a reload empties them.
+   File fields: do not touch them. On every page that has one, wait until the box says "jobfilter uploads: done"
    (look for the text "jobfilter uploads" with find or the page text; check every 5 seconds, at most 20 seconds),
    then copy its lines into `uploads_seen`. Record every required file field in `required_seen`.
    If a required file field is empty after the extension finishes, stop with `stopped_at` "question" and put its
@@ -55,11 +87,14 @@ For each form:
    `upload_retry` true; still none: `upload_wait` "timeout", and go on.
 6. A form in several steps: when the page is filled and the box says done, go on with "Weiter" / "Next".
 7. A cookie banner of the website (cookies, tracking, "Cookie-Einstellungen", "Datenschutz-Einstellungen", over or
-   below the page, before or beside the form) is not part of the application: choose the option that allows only
-   the necessary cookies ("Nur notwendige", "Nur erforderliche", "Alle ablehnen", "Ablehnen", "Reject all", or
-   "Einstellungen" and then save with nothing extra switched on) and go on with the form. If it offers only
-   "Alle akzeptieren" / "Accept all", stop: `stopped_at` "cookie".
-8. Stop at the first of these and do not touch it: a consent or privacy box inside the application form (a box to
+   below the page, before or beside the form) is not part of the application: always accept it with the button for
+   all cookies ("Alle akzeptieren", "Alle Cookies akzeptieren", "Zustimmen", "Accept all", "OK") and go on with the
+   form (the owner's decision of 2026-12-17). Only a banner that cannot be closed this way: stop, `stopped_at`
+   "cookie". This is never true for a box or text about her application data inside the form or beside its send
+   button ("personenbezogene Daten", "Bewerberdatenbank", "Datenschutzerklärung zur Bewerbung"): that is step 8.
+8. Before you stop, fill everything else on that page: a consent box or a CAPTCHA on the page is left alone, but every
+   other field is filled and the files are attached, so that the person only ticks, confirms and sends.
+   Stop at the first of these and do not touch it: a consent or privacy box inside the application form (a box to
    tick, "Ich stimme der Datenschutzerklärung zu"), a CAPTCHA, a login, creating an account, a password field, or
    the final send button. Never tick a consent box, solve a CAPTCHA, create an account or type a password.
 8b. Before you stop (at the send button or anywhere else): read the page's required controls once more (every
@@ -74,6 +109,10 @@ For each form:
    Bewerbung", "Ihre Bewerbung wurde übermittelt", ...). No confirmation shown: `sent` false. Otherwise never
    press send.
 10. A browser permission prompt or an error you cannot pass: stop this form and say so in `why`.
+
+11. Never close the tab of a form you opened, not at the end either, whatever it stopped at (a consent box, a CAPTCHA,
+   a login, a question, the send button): the person comes back later, finishes the form there and sends it. Never
+   load it again after it is filled. Close only the job board's page or an empty tab.
 
 After each form write `result_<id>.json` in your working folder (with its full path, in your working folder), and
 also print the same JSON as one line of text: `RESULT <id> {...}`. Then go on with the next form.

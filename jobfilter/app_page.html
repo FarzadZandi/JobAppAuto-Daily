@@ -458,7 +458,13 @@ function renderQueue() {
       const label = busy ? "Preparing this package\u2026" : failed ? "Try again" : p.status === "opened" ? "Open form again" : "Open form";
       const open = el("button", { className: "primary", textContent: label, disabled: Boolean(p.ready_reason) || busy, title: p.ready_reason || "" });
       open.dataset.id = p.id;
+      if (p.needs_claude) {
+        // Fix of 2026-12-17: the form opens only with Claude's letter; until then this button writes it.
+        open.textContent = p.letter_writing ? "Claude is writing\u2026" : "Write letter and CV";
+        open.disabled = open.disabled || p.letter_writing;
+      }
       open.onclick = async () => {
+        if (p.needs_claude) { await writeAgain(p.id); return; }
         if (p.letter_hold && !(p.letter_marks || []).length && !confirm("The letter of this job is held: Claude could not write it. The form "
           + "fills without the letter until you choose Write again or Use the standard letter anyway. Open the form anyway?")) return;
         if (!p.ready && !(await prepareOpen(p.id))) return;
@@ -468,6 +474,23 @@ function renderQueue() {
       actions.append(open);
       const why = p.ready_reason || failed;
       if (why) title.append(el("div", { className: "hint err prepare-reason", textContent: why }));
+    }
+    if (state.writer_mode === "agent" && state.form_filler === "claude" && ["needs_hook", "not_submitted", "approved"].includes(p.status)) {
+      const fill = el("button", { textContent: "Write and fill now", disabled: p.letter_writing,
+        title: "Claude writes what is missing, then fills the form in Chrome. It never sends: you check and send it yourself." });
+      fill.onclick = async () => {
+        if (!confirm(`Claude ${p.needs_claude ? "writes the letter and the CV, then " : ""}fills the form for "${p.title}" in Chrome. Nothing is sent. Start now?`)) return;
+        try { await api("/api/daily-one", { id: p.id }); fill.disabled = true; fill.textContent = "Started"; } catch (e) { alert(e.message); }
+      };
+      actions.append(fill);
+    }
+    if (p.form_waiting) title.append(el("div", { className: "hint", textContent:
+      `Filled and open in Chrome, waiting for you: ${p.form_waiting}. Finish and send it in that tab, then press Submitted. Tab closed? Press Write and fill now.` }));
+    if (p.form_waiting && p.status !== "opened") {
+      const sent = el("button", { textContent: "Submitted" }); sent.onclick = () => {
+        if (confirm(`Did you send "${p.title}" on the employer's page?`)) setStatus(p.id, "submitted");
+      };
+      actions.append(sent);
     }
     if (p.status === "opened") {
       const done = el("button", { textContent: "Submitted" }); done.onclick = () => {
@@ -1133,7 +1156,10 @@ function render() {
   $("schedule-prepare").hidden = state.nightly === false;  // Task Scheduler is Windows only: the button is not shown on a Mac
   $("storage").textContent = state.storage || "";
   const usage = state.usage || {};
-  $("usage").textContent = `Model tokens: ${usage.today_tokens || 0} today, ${usage.week_tokens || 0} in 7 days, ${usage.per_letter || 0} per letter and ${usage.per_form || 0} per form answer on average.`;
+  const k = (n) => (n || 0).toLocaleString("en");
+  $("usage").textContent = `Model tokens (new, without cache reads): ${k(usage.today_tokens)} today, ${k(usage.week_tokens)} in 7 days. `
+    + `Per application on average: ${k(usage.per_letter)} to write the letter and CV (${usage.letters || 0} jobs, about $${usage.per_letter_usd || 0} at API prices), `
+    + `${k(usage.per_form)} per form run (${usage.forms || 0} runs).`;
   const logs = state.forms_logged || {};
   $("forms-logged").textContent = `Forms logged: ${logs.count || 0}${logs.last ? ` (last: ${logs.last})` : ""}`;
   const extension = state.extension || {};
@@ -1147,7 +1173,8 @@ function render() {
   const claude = state.writer === "claude";
   const openai = state.writer === "openai";
   $("writer-line").textContent = claude
-    ? "Apply next writes only that job's letter through your own Claude plan. A rejected draft is corrected once, then checked standard text is used. Write letters now remains optional."
+    ? (state.writer_mode === "agent" ? "Claude writes the letter and the CV for each job in one step through your own Claude plan (one to three minutes a job). Apply next does it for the next job; Write letters now does it for every open job."
+      : "Apply next writes only that job's letter through your own Claude plan. A rejected draft is corrected once, then checked standard text is used. Write letters now remains optional.")
     : openai
       ? "ChatGPT writes through the OpenAI Responses API. Set OPENAI_API_KEY in the environment and restart jobfilter. The key is never stored or logged; without it, standard text is used."
       : "Letters use the fixed standard text (letter_writer: standard in config.yaml).";
@@ -1537,7 +1564,8 @@ async function nextOpen(done, outcome) {
     let r = null;
     try { r = await api("/api/apply-next", { ...(done ? { done, outcome } : {}), open: false }); if (r.tracker_note) alert(r.tracker_note); }
     catch (e) { alert(e.message); }
-    if (r?.error) alert(`${r.error}\nPress Apply next to try again.`);
+    if (r?.message) alert(r.message);
+    else if (r?.error) alert(`${r.error}\nPress Apply next to try again.`);
     else if (r?.review_keywords) await openKeywordReview(r.next);
     else if (r?.next) {
       try { await api("/api/open", { id: r.next }); } catch (e) { alert(e.message); }
@@ -1547,6 +1575,7 @@ async function nextOpen(done, outcome) {
   }
   try {
     const r = await api("/api/apply-next", done ? { done, outcome } : {});
+    if (r.message) alert(r.message);
     if (r.error) alert(`${r.error}\nPress Apply next to try again.`);
     if (r.tracker_note) alert(r.tracker_note);
   }

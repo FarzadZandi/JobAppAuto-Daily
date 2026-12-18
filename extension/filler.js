@@ -224,6 +224,9 @@
 
   const isUploadHint = (text) => {
     const value = norm(text);
+    // "Choose a file or drop it here" (SmartRecruiters, 2026-12-18): both upload boxes had only this text, so the CV
+    // reader at the top took the CV and the "Resume" box the letter.
+    if (/^(?:choose|select) a file(?: or drop it here)?$|^datei (?:auswaehlen|waehlen)(?: oder hierher ziehen)?$/.test(value)) return true;
     return /^(?:attach|anhaengen|upload file|upload options|or|oder|datei hochladen|choose file|browse|max(?:imal)?\.?\s*\d+(?:[.,]\d+)?\s*mb|hier kannst du dateien ziehen und ablegen)$/.test(value)
       || /^(?:drag|drop).*(?:file|datei)|^(?:file|datei).*(?:drag|drop)/.test(value);
   };
@@ -250,6 +253,34 @@
     // An upload input labelled only "Attach" sits in a group named by its heading ("Cover Letter", Greenhouse;
     // Real Use Fixes 2): the group's name, when the group holds this one file input.
     if (el.type === 'file') {
+      // A container that names the upload in its test id, across shadow roots (SmartRecruiters, 2026-12-18:
+      // data-test="easy-apply-container" is the CV reader, "resume-upload-container" the CV's own box).
+      for (let node = el, depth = 0; node && depth < 15; depth += 1) {
+        node = node.parentNode && node.parentNode.host ? node.parentNode.host : node.parentNode;
+        const tag = node && node.getAttribute ? String(node.getAttribute('data-test') || '') : '';
+        if (/easy-?apply/i.test(tag)) { push('Easy Apply: Lebenslauf automatisch auslesen'); break; }
+        if (/resume|cv-upload|lebenslauf/i.test(tag)) { push('Resume'); break; }
+      }
+      // perbility / mein-check-in (an employer, 2026-12-18): the file input sits in a canvas outside the form; its place
+      // is the element "uploaderPos_<base>" in the table row whose first cell holds the field's name.
+      const base = (el.id || '').replace(/_uploader$/, '');
+      if (base && base !== el.id) {
+        const pos = document.getElementById('uploaderPos_' + base);
+        const row = pos && pos.closest('tr');
+        const name = row && row.cells && row.cells[0] ? shortText(row.cells[0], 200) : '';
+        if (name) push(name.replace(/\s*\*$/, ''));
+      }
+      // The button right in front of a hidden file input names it ("Upload CV", "Add more documents (optional)";
+      // XING Easy Apply, real run 2026-12-18: both inputs got the heading "Your documents" and the CV went nowhere).
+      const prev = el.previousElementSibling;
+      if (prev && !prev.querySelector('input, select, textarea')) {
+        const buttons = [prev.matches('button, [role="button"]') ? prev : null,
+          ...prev.querySelectorAll('button, [role="button"]')].filter(Boolean);
+        const named = buttons.map((button) => shortText(button, 120))
+          .find((text) => text && !isUploadHint(text)
+            && /lebenslauf|\bcv\b|resume|anschreiben|cover letter|dokument|document|unterlagen|anlage|zeugnis|datei|file/.test(norm(text)));
+        if (named) push(named);
+      }
       let group = el.parentElement;
       for (let depth = 0; depth < 6 && group && group !== document.body; depth += 1, group = group.parentElement) {
         if (group.querySelectorAll('input[type="file"]').length > 1) break;
@@ -1339,7 +1370,9 @@
         if (chosenAlready(field)) return { ...field, status: 'kept' };
         const el = registry.get(field.id);
         if (el && el.tagName === 'SELECT') {
-          const index = sourceChoice(Array.from(el.options).map((option) => option.text), extra.source);
+          // Always the first real option (Farzad, 2026-12-18): no search for the closest one.
+          const index = Array.from(el.options).findIndex((option) => option.value !== '' && !option.disabled
+            && !/^(?:bitte|please|select|choose|auswahl|w(?:ae|ä)hlen|--|-)/i.test(option.text.trim()) && option.text.trim());
           if (index < 0) return { ...field, status: 'no_match', value: extra.source };
           el.focus({ preventScroll: true });
           el.selectedIndex = index;
@@ -1349,7 +1382,7 @@
         }
         if (field.custom || field.combobox) {
           const names = SOURCE_NAMES[norm(extra.source)] || [extra.source];
-          const typed = norm(extra.source) === 'karriereseite des unternehmens' ? ['career', 'karriere', 'website', ''] : [names[0], ''];
+          const typed = [''];   // the first option of the list (Farzad, 2026-12-18)
           return { ...field, status: 'pick', value: extra.source, sourcePick: typed };
         }
       }
@@ -1467,7 +1500,8 @@
       }
       if (field.sourcePick) {
         const source = field.value;
-        const result = await controls.pickBy(el, field.sourcePick, (texts) => sourceChoice(texts, source));
+        const result = await controls.pickBy(el, field.sourcePick, (texts) => texts.findIndex((text) =>
+          text && !/^(?:bitte|please|select|choose|auswahl|w(?:ae|ä)hlen|--|-)/i.test(String(text).trim())));
         delete field.sourcePick;
         Object.assign(field, result.status === 'filled' ? { status: 'filled', value: result.value } : { status: 'no_match', value: source });
         continue;

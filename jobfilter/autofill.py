@@ -45,6 +45,7 @@ house_number: ""
 postal_code: ""
 city: ""
 country: "Deutschland"
+state: ""               # Bundesland, e.g. Baden-Württemberg (from her address)
 birth_date: ""          # TT.MM.JJJJ
 birth_place: ""
 nationality: ""
@@ -60,6 +61,7 @@ highest_education: ""    # completed degree, subject, institution, grade and gra
 current_employment: ""   # current position and employment period
 start_date: ""          # earliest start, e.g. 01/12/2026 or "nach Absprache"
 salary: ""              # Gehaltsvorstellung, e.g. "55.000 EUR brutto pro Jahr"
+salary_max: ""          # upper end of a salary range field ("bis"), e.g. "60.000 EUR brutto pro Jahr"
 notice_period: ""
 relocation: ""           # verified relocation willingness
 travel_willingness: ""   # verified travel willingness
@@ -427,7 +429,8 @@ def export_autofill(
             continue
         folder = manifest_path.parent
         if gate_config is not None and extension_mode == "uploads":
-            from .gate import submission_allowed
+            from .gate import refresh_record, submission_allowed
+            refresh_record(folder, gate_config)
             if not submission_allowed(folder, gate_config, "fill")[0]:
                 continue
         if not (folder / str(manifest.get("selected_cv", ""))).is_file():

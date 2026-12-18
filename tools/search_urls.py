@@ -105,7 +105,11 @@ def urls(intake: dict, families: dict[str, list[str]], *, per_family: int = 8) -
     seen: set[str] = set()
     from jobfilter.searchlist import TOWN_RADIUS, towns_near, variants, where_is
     point = where_is(town) if town else None
-    places = [(town, km)] + [(name, TOWN_RADIUS) for name in (towns_near(point, km or 50, own=town) if point else [])]
+    # Her own number decides which larger towns are near (80 km), not the next step the Jobsuche offers (100 km):
+    # with 100 the searches of a person in a mid-size city took in a city 114 km away (fix of 2026-12-17).
+    said = re.search(r"\d+", str(region.get("radius_km") or ""))
+    near = int(said.group(0)) if said else km or 50
+    places = [(town, km)] + [(name, TOWN_RADIUS) for name in (towns_near(point, near, own=town) if point else [])]
     for family, titles in families.items():
         # Every title of the family and its common variants (HQ 14 Dec), at her town and the larger towns.
         terms = list(dict.fromkeys(item for title in titles if search_term(title)

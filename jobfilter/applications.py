@@ -314,6 +314,44 @@ def _slug(value: str, *, maximum: int = 48) -> str:
     return (normalized or "job")[:maximum].rstrip("-")
 
 
+_GENDER_TAG = re.compile(r"\s*\((?:[mwdfxgn]\s*/\s*){1,3}[mwdfxgn]\)|\s*\((?:all genders|gn\*?|gn)\)|"
+                         r"\s*\b[mwd]\s*/\s*[mwd]\s*/\s*[mwd]\b", re.I)
+
+
+def package_folder_name(employer: str, title: str, *, maximum: int = 90) -> str:
+    """"Company - Job" (Farzad, 2026-12-18: she finds her CV and letter by the application's name). Letters of
+    any language, digits, spaces and . _ - only; the gender tag "(m/w/d)" and other signs are left out."""
+    def clean(value: str) -> str:
+        value = _GENDER_TAG.sub("", str(value or "")).replace("&", " und ")
+        value = re.sub(r"[^\w .\-]+", " ", value, flags=re.UNICODE).replace("_", " ")
+        return " ".join(value.split()).strip(" .-")
+    company, job = clean(employer) or "Arbeitgeber", clean(title) or "Stelle"
+    name = f"{company} - {job}"
+    return name[:maximum].rstrip(" .-")
+
+
+def package_folders(destination: Path) -> dict[str, Path]:
+    """Every package folder by its application ID, read from application.json (the folder name holds no ID)."""
+    found: dict[str, Path] = {}
+    for manifest_path in Path(destination).glob("*/application.json"):
+        try:
+            application_id = str(json.loads(manifest_path.read_text(encoding="utf-8-sig")).get("application_id") or "")
+        except (OSError, ValueError):
+            continue
+        if application_id:
+            found[application_id] = manifest_path.parent
+    return found
+
+
+def new_package_folder(destination: Path, employer: str, title: str) -> Path:
+    """A free folder "Company - Job", or "Company - Job 2" and so on when that name is taken."""
+    base = package_folder_name(employer, title)
+    folder, number = Path(destination) / base, 2
+    while folder.exists():
+        folder, number = Path(destination) / f"{base} {number}", number + 1
+    return folder
+
+
 def _clean_german(value: str) -> str:
     return " ".join(value.replace(" — ", ", ").replace(" – ", ", ").split())
 
@@ -1573,6 +1611,7 @@ def prepare_application_packages(
     seen_ids: set[str] = set()
     results: list[dict[str, object]] = []
     refused = 0
+    existing_folders: dict[str, Path] | None = None
     if not dry_run:
         destination.mkdir(parents=True, exist_ok=True)
     for job in jobs:
@@ -1580,7 +1619,10 @@ def prepare_application_packages(
         if only and application_id not in only:
             continue
         seen_ids.add(application_id)
-        folder = destination / f"{application_id}_{_slug(job.employer)}_{_slug(job.title)}"
+        if existing_folders is None:
+            existing_folders = package_folders(destination)
+        folder = existing_folders.get(application_id) or new_package_folder(destination, job.employer, job.title)
+        existing_folders[application_id] = folder
         manifest_path = folder / "application.json"
 
         def skip(family_code: str, reason: str, detail: str = "") -> None:

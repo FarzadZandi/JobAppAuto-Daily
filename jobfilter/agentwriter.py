@@ -234,9 +234,22 @@ def clean_ad(text: str) -> str:
     value = str(text or "").replace("\r", "")
     for _ in range(3):
         value = _CSS.sub(" ", value)
-    footer = _FOOTER.search(value)
-    if footer and footer.start() > 200:
-        value = value[:footer.start()]
+    # The Arbeitsagentur page of a partner's ad (XING, yourfirm): its footer ("Quelle: XING ... Verstoß melden") stands
+    # BEFORE the employer's full text (real run 2026-12-18: an employer, an employer and an employer were cut to the menu and the
+    # letter was refused as "needs_ad"). Then the text after the footer is the ad.
+    after = re.search(r"Verstoß melden(?:\s+null)?\s", value)
+    if after and len(re.findall(r"\b[A-Za-zÄÖÜäöüß][a-zäöüß]{2,}\b", value[after.end():])) >= 80:
+        head = value[:after.start()]
+        facts = re.findall(r"(Arbeitsort\s+[^|]{2,60}?|Anstellungsart\s+\w+|Beginn\s+[\w. ]{2,20}?|Befristung\s+\w+)"
+                           r"(?=\s+(?:Angebotsart|Anstellungsart|Befristung|Beginn|Berufsbezeichnung|Vormerken|$))", head)
+        value = (" · ".join(" ".join(item.split()) for item in facts) + "\n\n" if facts else "") + value[after.end():]
+        footer = _FOOTER.search(value)
+        if footer and footer.start() > 200:
+            value = value[:footer.start()]
+    else:
+        footer = _FOOTER.search(value)
+        if footer and footer.start() > 200:
+            value = value[:footer.start()]
     marker = re.search(r"Stellenbeschreibung\s", value)
     if marker and len(value) - marker.end() > 400:
         head = value[:marker.start()]
@@ -1225,9 +1238,16 @@ def _apply_traced(changes: Mapping[str, Any], selection: dict, cv_data: Mapping[
             selection.setdefault("header", {})["headline"] = text
             applied.append({"kind": "headline", "where": "headline", "text": text})
     header = selection.setdefault("header", {})
-    if not header.get("headline") or cvtrace.headline_problem(header["headline"], her, ad_title=ad_title):
-        parts = dict.fromkeys([*her.station_titles.values(), *her.competency_names])
-        header["headline"] = " | ".join(parts) or "Berufliches Profil"
+    if not header.get("headline"):
+        # Fix of 2026-12-17: her family CV's own headline stays; without one, at most three of her competencies, first
+        # those Claude named for this job (before: every station title and competency in one line of 270 characters).
+        wanted = headline if isinstance(headline, Mapping) else {}
+        parts = [part for part in re.split(r"\s*[·|•]\s*", " ".join(str(wanted.get("text") or "").split()))
+                 if part and not cvtrace.headline_problem(part, her, ad_title=ad_title)]
+        cited = [str(name).split(":", 1)[1].strip() for name in wanted.get("from") or [] if str(name).startswith("competency:")]
+        parts = [name for name in cited if name in her.competency_names] + parts
+        parts = list(dict.fromkeys(parts or her.competency_names))[:3]
+        header["headline"] = " · ".join(parts) or "Berufliches Profil"
     new_profile = changes.get("profile")
     if isinstance(new_profile, Mapping):
         text, cited = " ".join(str(new_profile.get("text") or "").split()), new_profile.get("from")
@@ -1736,9 +1756,11 @@ def write(folder: Path, config, manifest: Mapping[str, Any], *, note: str = "",
                                        for item in versions],
                           "kept": best["label"]}
             if best is not versions[-1]:
-                for name, text in best["texts"].items():
+                # Not "name": that is the letter's file, returned below (2026-12-18: the kept earlier version made
+                # the package's letter "cv_changes.json", so no letter PDF was made and no file was uploaded).
+                for file_name, text in best["texts"].items():
                     if text:
-                        write_text(run / name, text)
+                        write_text(run / file_name, text)
                 rebuild(folder, config, manifest, run, record)
             fixed_pass["kept_files"] = kept_files(folder, run)
             write_json(run / "repair.json", fixed_pass)

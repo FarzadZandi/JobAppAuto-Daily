@@ -335,8 +335,13 @@ def build(folder: Path, config, context: Mapping[str, Any] | None = None) -> dic
     approved = approved_facts(config)
     # Verbatim source lines can contain incidental ad fragments. The writing trace still checks station and scope.
     documented = [fact.text for fact in approved if fact.level == "applied" and fact.source in {"cv", "ledger"}]
-    claimed = [f"CV: {line}" for line in occurrence.unsupported(requirements, cv_lines, documented_lines=documented)]
-    claimed += [f"letter: {line}" for line in occurrence.unsupported(requirements, letter_lines)]
+    # 2026-12-17: what her confirmed records carry is not invented, whatever the table's keyword match said.
+    hers_applied = "\n".join(fact.text for fact in approved if fact.level == "applied")
+    hers_basic = "\n".join(fact.text for fact in approved if fact.level != "applied")
+    claimed = [f"CV: {line}" for line in occurrence.unsupported(requirements, cv_lines, documented_lines=documented,
+                                                               her_text=hers_applied, basic_text=hers_basic)]
+    claimed += [f"letter: {line}" for line in occurrence.unsupported(requirements, letter_lines, her_text=hers_applied,
+                                                                    basic_text=hers_basic)]
     from .reqtable import her_records_text
     claimed += widened(cv_lines, letter_lines, her_records_text(config))   # HQ 15 Dec, item 8
     put("missing_not_claimed", not claimed, claimed)
@@ -480,8 +485,10 @@ def build(folder: Path, config, context: Mapping[str, Any] | None = None) -> dic
     put("letter_musts", (letter_share >= 0.8) if musts_had else None,
         [f"{len(musts_had) - len(absent)} of {len(musts_had)} in the letter ({letter_share:.0%}, target 80 %)"]
         + [f"not in the letter: {term}" for term in absent] + [f"not tied to a station or result: {term}" for term in untied])
-    gaps = gap_sentences(sentences, missing)
-    optional = [sentence for sentence, terms in gaps if terms and not any(item.get("must") for item in missing
+    # A term her applied records carry is no gap of hers (2026-12-17).
+    lacking_terms = [item for item in missing if not occurrence.exact(str(item.get("term") or ""), hers_applied)]
+    gaps = gap_sentences(sentences, lacking_terms)
+    optional = [sentence for sentence, terms in gaps if terms and not any(item.get("must") for item in lacking_terms
                                                                          if str(item.get("term")) in terms)]
     put("letter_gaps", len(gaps) <= 2 and not optional,
         [f"{len(gaps)} gap sentence(s), at most 2"] + [f"not a required gap: {sentence}"[:160] for sentence in optional])

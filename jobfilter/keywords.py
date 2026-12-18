@@ -260,7 +260,7 @@ EXTRA_HEADINGS: tuple[tuple[str, str], ...] = (
     ("offer", _p(r"(?:what(?:'s| is) in it for you|what you(?:'ll)? get|what we offer|we offer|our offer|(?:our )?benefits|"
                  r"perks|why join us|why us|why [a-z][\w-]+\??|warum [a-zäöü][\w-]+\??|wir bieten(?: (?:dir|ihnen))?|"
                  r"was wir (?:dir |ihnen )?bieten|unser angebot|darum [a-zäöü][\w-]+|das bieten wir(?: dir| ihnen)?|"
-                 r"what's in it for you)")),
+                 r"what's in it for you|(?:ihre |deine |unsere )?(?:perspektiven|benefits|vorteile))")),
     ("tasks", _p(r"(?:(?:your |key |main )?(?:tasks|responsibilities|duties)|your key responsibilities|your research|"
                  r"in this role you will|what you(?:'ll| will) (?:be )?do(?:ing)?|the job|the role|the mission|your mission|"
                  r"your role|(?:ihre |deine )?(?:aufgaben|verantwortung)(?: im überblick| bei uns)?|aufgabengebiet|"
@@ -435,7 +435,11 @@ OFFER_WORDS = re.compile(
     r"betriebliche altersvorsorge|kantine|gleitzeit|jobrad|jobticket|deutschlandticket|essenszuschuss|gutschein|"
     r"sachbezug|freizeitausgleich|arbeitszeitkonto|vertrauensarbeitszeit|strukturierte einarbeitung|"
     r"intensive einarbeitung|mitgestaltung von anfang|sicherer arbeitsplatz|krisensicher|zukunftssicher|"
-    r"flexible\w* arbeitszeit|flexibel einteilbar|tage (?:jahres)?urlaub")
+    r"flexible\w* arbeitszeit|flexibel einteilbar|tage (?:jahres)?urlaub|"
+    # 2026-12-18: benefits of agency ads that stood as requirements.
+    r"tarifvertraglich\w* (?:bezahlung|verguetung)|arbeitsausstattung|weiterbildungsmassnahmen|"
+    r"wir unterstuetzen (?:ihre|deine) (?:berufliche )?entwicklung|von zu hause aus|"
+    r"perspektiven in den bereichen|walk of fame")
 REQUIREMENT_WORDS = re.compile(
     r"erfahrung|kenntnis|ausbildung|studium|abschluss|umgang|faehigkeit|bereitschaft|fuehrerschein|"
     r"deutsch(?!land)|englisch|(?<![a-z])sprach|fremdsprach|muttersprach|landessprach|verstaendnis|"
@@ -482,17 +486,27 @@ def offer_line(text: str) -> bool:
     folded = fold(BULLET.sub("", text)).strip()
     if REFERENCE_LINE.search(folded):
         return True
+    # A bullet whose label is a benefit ("Home-Office: Ein Teil Ihrer Arbeit ...") is a benefit (2026-12-18).
+    label = folded.split(":", 1)[0] if ":" in folded[:45] else ""
+    if label and (OFFER_WORDS.search(label) or BENEFIT_CUE.search(folded)):
+        return True
     if REQUIREMENT_WORDS.search(folded) or _NICE_ASK.search(folded):
         return False
-    return bool(BOILERPLATE.search(folded) or OFFER_WORDS.search(folded))
+    return bool(BOILERPLATE.search(folded) or OFFER_WORDS.search(folded) or BENEFIT_CUE.search(folded))
+
+
+BENEFIT_CUE = re.compile(r"profitieren (?:sie|du) von|um (?:ihnen|dir) .{0,60}zu bieten|wir unterstuetzen (?:ihre|deine)|"
+                         r"(?:sie|du) erhalten? (?:eine|einen|ein) (?:zeitgemaesse|moderne|attraktive|faire)")
 
 
 def _offer_tail(lines: Sequence[str]) -> int:
     """Where the benefits begin in one list of tasks or requirements (len(lines) when they do not): the first benefit
     line after which no line asks for anything and at least half of the lines (two or more) are benefits. The
     benefits follow the requirements; a lone benefit word in the middle of the list ends nothing."""
-    asks = [bool(REQUIREMENT_WORDS.search(fold(line))) for line in lines]
     offers = [offer_line(line) for line in lines]
+    # A benefit that names a requirement word ("Bezahlung unter Berücksichtigung einschlägiger Berufserfahrung") asks
+    # for nothing (2026-12-18).
+    asks = [bool(REQUIREMENT_WORDS.search(fold(line))) and not OFFER_WORDS.search(fold(line)) for line in lines]
     for start in range(len(lines)):
         if not offers[start] or any(asks[start:]):
             continue
@@ -1625,9 +1639,49 @@ def not_a_requirement(keyword: "Keyword") -> str:
     return ""
 
 
+# 2026-12-18 (real runs of 2026-12-17): ads saved from the Arbeitsagentur page came as one line with the page's own
+# text around them ("Jobsuche der BA ... Quelle: XING GmbH & Co. KG Fußbereich ... Verstoß melden"). Without line
+# breaks the sections were not found: the company's self-description, the benefits and the agency's closing line
+# ("Ihr Berufsweg zum persönlichen Walk of Fame") became requirements, and "GmbH", "Quelle" or "Fame" were asked of her.
+PORTAL_HEAD = re.compile(r"(?is)^.{0,2500}?\bVersto(?:ß|ss) melden\b(?:\s*null)*\s*")
+PORTAL_TAIL = re.compile(r"(?is)\s*(?:Jetzt bewerben|Zur Bewerbung|Externe Seite öffnen)\s*$")
+PORTAL_WORDS = frozenset(fold(word) for word in """gmbh co kg ag se ohg mbh ug quelle fußbereich fussbereich referenz-nr
+    referenznummer verstoß verstoss stellenbeschreibung kooperationspartner vormerken notiz startseite jobsuche
+    veröffentlichungsdatum stellenangebot
+    erste ersten gute guter gutes sehr mehrjährige mehrjähriger strukturierte strukturierter darüber richtung inside
+    internationales internationale ä ö ü
+    berufsweg fame arbeitgeber-website arbeitgeber zukunft raum fokus erfolg austausch verbesserung innovation
+    informationen zahlen enge cross normalisiert funktion ausgeprägte ausgepraegte sicherer sichere einrichten bedienen
+    überwachen ueberwachen lesen""".split())
+INLINE_HEADINGS = _p(
+    r"(?:Ihre Aufgaben(?: im Überblick)?|Deine Aufgaben(?: im Überblick)?|Ihr Aufgabengebiet|Dein Aufgabengebiet|"
+    r"Das erwartet (?:Sie|dich)|Was (?:Sie|dich) erwartet|Ihre Verantwortung|Deine Verantwortung|"
+    r"Ihr Profil|Dein Profil|Ihre Qualifikationen?|Deine Qualifikationen?|Das bringen Sie mit|Das bringst du mit|"
+    r"Was (?:Sie|du) mitbringen|Was (?:Sie|du) mitbringst|Wir wünschen uns|Anforderungsprofil|"
+    r"Ihre Vorteile|Deine Vorteile|Vorteile|Wir bieten(?: Ihnen| dir)?|Was wir (?:Ihnen |dir )?bieten|Das bieten wir(?: Ihnen| dir)?|"
+    r"Unser Angebot|Darauf (?:kannst du dich|können Sie sich) freuen|Benefits|Interessiert\?|"
+    r"Ihre Perspektiven|Deine Perspektiven|Ihre Benefits|Deine Benefits|Unsere Benefits|"
+    r"Haben wir (?:Ihr|dein) Interesse geweckt\?|Kontakt zu uns|Über uns|Wer wir sind|Du siehst dich)")
+_INLINE_HEADING = re.compile(rf"(?<=[\s.!?:])({INLINE_HEADINGS})\s*:?(?=\s+[A-ZÄÖÜ0-9•\-–])")
+
+
+def restore_lines(text: str) -> str:
+    """An ad saved as one line, as plain lines again: the portal's page text around it goes, each heading and each
+    bullet starts a line. An ad that already has its lines is returned unchanged (apart from the portal text)."""
+    value = PORTAL_TAIL.sub("", PORTAL_HEAD.sub("", text, count=1) if re.search(r"Versto(?:ß|ss) melden", text[:4000]) else text)
+    if value.count("\n") >= 6 or len(value) < 400:
+        return value
+    value = re.sub(r"\s*[•▪►●◦]\s*", "\n- ", value)
+    # A dash bullet with spaces on both sides before a capital ("... Power BI - Analyse der ..."; HQ, release 10: a
+    # flat ad kept its whole profile in one line, and the benefits sentence in it dropped SQL and Python).
+    value = re.sub(r"\s+[-–]\s+(?=[A-ZÄÖÜ])", "\n- ", value)
+    value = _INLINE_HEADING.sub(lambda match: "\n" + match.group(1) + "\n", value)
+    return "\n".join(" ".join(line.split()) for line in value.split("\n") if line.strip())
+
+
 def extract(ad: str, title: str = "", employer: str = "", *, tools: Iterable[str] = ()) -> Extraction:
     """The keywords of one ad (see the module text). ``tools`` adds the person's own tool names to the glossary."""
-    text = html_text(unicodedata.normalize("NFC", str(ad or "")))
+    text = restore_lines(html_text(unicodedata.normalize("NFC", str(ad or ""))))
     # Typographic apostrophes and quotes as plain ones: "What you’ll do" is the heading "What you'll do".
     text = text.translate(str.maketrans({"\u2019": "'", "\u2018": "'", "\u201c": '"', "\u201d": '"', "\u201e": '"'}))
     title_text = strip_gender(title)
@@ -1646,6 +1700,8 @@ def extract(ad: str, title: str = "", employer: str = "", *, tools: Iterable[str
 
     def add(item: _Found, clause: Clause, group: str = "") -> None:
         if not item.term.strip() or fold(item.term) in employer_words or REFERENCE_CODE.match(item.term.strip()):
+            return
+        if fold(item.term).strip(" .") in PORTAL_WORDS:
             return
         term = strip_gender(item.term)
         if not term or _language_word(term) or (_title_only(term, extractor.glossary) and not _degree_item(clause.item)):

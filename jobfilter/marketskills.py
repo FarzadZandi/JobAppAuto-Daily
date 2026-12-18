@@ -251,7 +251,7 @@ def collect(folder: Path, docs: Path | None = None, families: Iterable[str] = ()
         except (OSError, ValueError):
             continue
         family = str(manifest.get("primary_cv_family") or "").strip()
-        package = path.parent.name[:12]
+        package = str(manifest.get("application_id") or path.parent.name[:12])
         prepared = any(path.parent.glob("Anschreiben*.docx"))
         cv, letter = _texts(path.parent) if prepared else ("", "")
         sets = [("found", str(manifest.get("url") or package))]

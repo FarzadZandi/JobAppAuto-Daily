@@ -342,6 +342,14 @@
       const attachments = /zeugnis|certificate|nachweis|weitere anlage|sonstige anlage|other attachment|additional document/.test(label);
       if (residence && attachments) return 'mixed_residence_attachments';
       if (residence) return 'residence';
+      // A CV reader at the top of the form ("einen vorhandenen Lebenslauf scannen lassen", "Upload your CV to autofill")
+      // fills fields from the file; it is no upload of the application. Real run 2026-12-18 (rexx, an employer): it took
+      // the CV and the form's own "Lebenslauf" field stayed empty.
+      if (/scann|einles|auslesen|\bpars|automatisch|autofill|auto-fill|vorausf|ausfuellen lassen|import/.test(label)
+        && /lebenslauf|\bcv\b|resume/.test(label)) return 'parser';
+      // An "Easy Apply" box that fills the form from a file (SmartRecruiters: "Choose an option to autocomplete your
+      // application") is a CV reader too, though it names no CV.
+      if (/^easy apply\b|autocomplete your (?:application|profile)|bewerbung automatisch ausfuellen/.test(label)) return 'parser';
       if (namesSeveralDocuments(label)) return 'documents';
       if (/anschreiben|bewerbungsschreiben|motivationsschreiben|cover letter|motivation letter/.test(label)) return 'letter';
       if (/lebenslauf|\bcv\b|resume/.test(label)) return 'cv';
@@ -516,7 +524,10 @@
         plan[field.uid] = { files: [], left: [], held: true };
         return plan;
       }
-      if (key === 'restricted') putRestricted(field);
+      // A CV reader never gets a file, also when it is the only upload field left on the page (real run 2026-12-18,
+      // rexx an employer: a second pass found only the reader and put the whole application PDF into it).
+      if (key === 'parser') put(field, []);
+      else if (key === 'restricted') putRestricted(field);
       else if (key === 'mixed_restricted') putRestricted(field, allAttachments());
       else if (key === 'mixed_residence_attachments') {
         if (field.multiple) put(field, [...(pkg.attachments || []), ...(pkg.residence_documents || [])]);
@@ -527,7 +538,9 @@
       } else if (key === 'residence') put(field, pkg.residence_documents || []);
       else if (key === 'photo') put(field, []);
       else if (key === 'letter') put(field, [pkg.letter]);
-      else if (key === 'cv') put(field, pkg.uploads_only ? [pkg.cv]
+      // The only upload field of the form (an employer, bewerbung.jobs, 2026-12-18: the letter went nowhere): the CV with
+      // the letter behind it in one PDF, when the form has no letter text box.
+      else if (key === 'cv') put(field, pkg.uploads_only ? [field.multiple ? pkg.cv : cvFirst(), ...(field.multiple && pkg.letter && !letterTextBox ? [pkg.letter] : [])]
         : field.multiple ? [pkg.cv, pkg.letter, ...allAttachments()] : [cvFirst()]);
       else if (key === 'attachments' && pkg.uploads_only) {
         const typed = typedFor(field);

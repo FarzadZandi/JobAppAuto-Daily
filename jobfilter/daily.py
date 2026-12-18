@@ -47,6 +47,17 @@ _BLOCKERS = (("captcha", "a CAPTCHA"), ("passwor", "a login"), ("kennwort", "a l
              ("einwillig", "a consent box"), ("datenschutz", "a consent box"))
 
 
+
+def _open_for_her(client, application_id: str, step: str) -> dict[str, Any]:
+    """A job only she can go on with (an Arbeitsagentur login, an account site): its letter and CV are exported as
+    PDFs into the package folder ("Company - Job") and the page opens in a window of its own and stays open for her
+    (Farzad, 2026-12-18). Best effort: a failure is noted, the run goes on."""
+    try:
+        client.post("api/open", {"id": application_id})
+        return {"opened_for_her": True, "her_step": step}
+    except Exception as error:  # noqa: BLE001
+        return {"opened_for_her": False, "her_step": step, "open_problem": str(error)[:160]}
+
 class DailyError(Exception):
     pass
 
@@ -518,10 +529,8 @@ def search_counts(line: str) -> dict[str, Any]:
 
 
 def _package_dirs(folder: Path) -> dict[str, Path]:
-    found = {}
-    for path in (Path(folder) / "out" / "applications").glob("*/application.json"):
-        found[path.parent.name.split("_")[0]] = path.parent
-    return found
+    from .applications import package_folders
+    return package_folders(Path(folder) / "out" / "applications")
 
 
 def _carry_path(folder: Path) -> Path:
@@ -905,6 +914,9 @@ class Run:
                 # so no Claude session is started for it (HQ 2026-12-13, no tokens).
                 result = {"stopped_at": "captcha", "why": "only an Arbeitsagentur link: CAPTCHA expected",
                           "url": data.get("url"), "tokens": 0, "skipped": True}
+                if mode == "fill":
+                    result.update(_open_for_her(self.client, application_id,
+                                                "Bewerben über die Jobbörse der Agentur für Arbeit (mit ihrem Login)"))
                 folder = _package_dirs(self.folder).get(application_id)
                 if folder is not None:
                     write_json(folder / ("form_result.json" if mode == "fill" else "send_result.json"), result)
@@ -916,6 +928,9 @@ class Run:
                 where = sitenotes.domain(data.get("url"))
                 result = {"stopped_at": note["need"], "url": data.get("url"), "tokens": 0, "skipped": True,
                           "why": f"{where} needs {sitenotes.NEEDS[note['need']]} (seen {note.get('seen')})"}
+                if mode == "fill":
+                    result.update(_open_for_her(self.client, application_id,
+                                                f"{where}: {sitenotes.NEEDS[note['need']]}, then fill the form"))
                 folder = _package_dirs(self.folder).get(application_id)
                 if folder is not None:
                     write_json(folder / ("form_result.json" if mode == "fill" else "send_result.json"), result)
@@ -1638,8 +1653,8 @@ def one(folder: Path, client: Client, ids: list[str], config, **kwargs) -> dict[
             daily.forms(fillable, config, extras)
             gated(folder, fillable, config, extras, "ready")
     summary = latest(folder)
-    if not summary:
-        return {"error": "no daily run yet"}
+    if not summary:   # no daily run yet (fix of 2026-12-17): the job's result still gets its lists
+        summary = {"time": time.strftime("%Y-%m-%dT%H:%M:%S"), "jobs": list(ids), **{name: [] for name in LISTS}}
     try:
         packages = daily.status(ids)["packages"]
     except DailyError as error:

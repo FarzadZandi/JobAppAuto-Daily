@@ -36,37 +36,69 @@ def usage_record(
 
 
 def usage_summary(path: str | Path) -> dict[str, object]:
+    """The app's token line (rewritten 2026-12-18: it counted only the old request log, 3,251 per letter and 0 per
+    form while one application took about 20,000 to write and 50,000 to fill). It reads the three logs next to
+    ``path``: usage.jsonl (older short requests), writer_usage.jsonl (one Claude Code session per job, every attempt)
+    and form_usage.jsonl (the form sessions). Tokens are new tokens: input, cache writes and output; cache reads are
+    counted apart because they cost about a tenth. Per application: all writing sessions of one job summed, then the
+    mean over the jobs; the same for forms."""
+    folder = Path(path).parent
     now = datetime.now().astimezone()
-    today = now.date()
-    week = now - timedelta(days=7)
-    today_tokens = week_tokens = letters = letter_tokens = forms = form_tokens = 0
-    try:
-        lines = Path(path).read_text(encoding="utf-8").splitlines()
-    except OSError:
-        lines = []
-    for line in lines:
+    today, week = now.date(), now - timedelta(days=7)
+    totals = {"today_tokens": 0, "week_tokens": 0, "today_cache_reads": 0, "week_cache_reads": 0}
+    writing: dict[str, dict[str, float]] = {}
+    filling: dict[str, dict[str, float]] = {}
+
+    def rows(name: str):
         try:
-            row = json.loads(line)
-            when = datetime.fromisoformat(str(row.get("time")))
-        except (ValueError, TypeError):
-            continue
-        tokens = sum(int(row.get(key) or 0) for key in (
-            "input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"
-        ))
+            lines = (folder / name).read_text(encoding="utf-8").splitlines()
+        except OSError:
+            return
+        for line in lines:
+            try:
+                row = json.loads(line)
+                when = datetime.fromisoformat(str(row.get("time")))
+            except (ValueError, TypeError):
+                continue
+            if when.tzinfo is None:
+                when = when.astimezone()
+            yield row, when
+
+    def count(when, new: int, reads: int) -> None:
         if when.date() == today:
-            today_tokens += tokens
+            totals["today_tokens"] += new
+            totals["today_cache_reads"] += reads
         if when >= week:
-            week_tokens += tokens
-        if row.get("purpose") in {"letter", "letters"}:
-            count = int(row.get("jobs") or 0)
-            letters += count
-            letter_tokens += tokens
-        if row.get("purpose") in {"form", "suggest"}:
-            count = int(row.get("jobs") or 0)
-            forms += count
-            form_tokens += tokens
-    return {
-        "today_tokens": today_tokens, "week_tokens": week_tokens,
-        "per_letter": round(letter_tokens / letters) if letters else 0,
-        "per_form": round(form_tokens / forms) if forms else 0,
-    }
+            totals["week_tokens"] += new
+            totals["week_cache_reads"] += reads
+
+    for row, when in rows("usage.jsonl"):
+        new = sum(int(row.get(key) or 0) for key in ("input_tokens", "output_tokens", "cache_creation_input_tokens"))
+        count(when, new, int(row.get("cache_read_input_tokens") or 0))
+    for row, when in rows("writer_usage.jsonl"):
+        usage = row.get("usage") if isinstance(row.get("usage"), dict) else {}
+        new = sum(int(usage.get(key) or 0) for key in ("input_tokens", "output_tokens", "cache_creation_input_tokens"))
+        reads = int(usage.get("cache_read_input_tokens") or 0)
+        count(when, new, reads)
+        job = writing.setdefault(str(row.get("application_id") or "?"), {"tokens": 0, "reads": 0, "usd": 0.0})
+        job["tokens"] += new
+        job["reads"] += reads
+        job["usd"] += float(row.get("cost_usd") or 0)
+    for row, when in rows("form_usage.jsonl"):
+        new, reads = int(row.get("tokens") or 0), int(row.get("cache_reads") or 0)
+        count(when, new, reads)
+        job = filling.setdefault(str(row.get("application_id") or "?"), {"tokens": 0, "reads": 0, "runs": 0})
+        job["tokens"] += new
+        job["reads"] += reads
+        job["runs"] += 1
+
+    def mean(jobs: Mapping[str, Mapping[str, float]], key: str) -> int:
+        return round(sum(job[key] for job in jobs.values()) / len(jobs)) if jobs else 0
+
+    return {**totals,
+            "per_letter": mean(writing, "tokens"), "per_letter_cache_reads": mean(writing, "reads"),
+            "per_letter_usd": round(sum(job["usd"] for job in writing.values()) / len(writing), 3) if writing else 0,
+            "letters": len(writing),
+            # Forms per run: a job filled again (after a fix, a lost upload) is one more run, not a dearer form.
+            "per_form": round(sum(job["tokens"] for job in filling.values()) / max(1, sum(job["runs"] for job in filling.values()))),
+            "forms": int(sum(job["runs"] for job in filling.values()))}

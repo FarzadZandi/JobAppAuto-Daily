@@ -211,7 +211,7 @@ def extract_generic_job(page: str, url: str, *, fallback_title: str = "") -> Job
     data = _jsonld_job(soup)
     heading = soup.find("h1")
     title = str(data.get("title") or (heading.get_text(" ", strip=True) if heading else "") or _meta(soup, "og:title") or fallback_title).strip()
-    employer = _organization(data.get("hiringOrganization")) or _meta(soup, "og:site_name")
+    employer = clean_employer(_organization(data.get("hiringOrganization")) or _meta(soup, "og:site_name"))
     description = data.get("description")
     if description:
         text = BeautifulSoup(html.unescape(str(description)), "lxml").get_text("\n", strip=True)
@@ -228,6 +228,18 @@ def extract_generic_job(page: str, url: str, *, fallback_title: str = "") -> Job
         posted_date=str(data.get("datePosted") or ""), deadline=str(data.get("validThrough") or ""),
         full_text=text, employment_type=str(employment or "Vollzeit"), raw_meta={"manual_original_url": url},
     )
+
+
+EMPLOYER_SUFFIX = re.compile(r"(?i)\s*(?:[|–-]\s*)?\b(?:online-?bewerbung|bewerbungsportal|karriere(?:portal|seite)?|"
+                             r"stellenangebote|jobportal|jobs|careers?)\s*$")
+
+
+def clean_employer(value: str) -> str:
+    """The employer's name without the portal's words after it ("Beispiel Mediengruppe Onlinebewerbung")."""
+    name = " ".join(str(value or "").split())
+    for _ in range(2):
+        name = EMPLOYER_SUFFIX.sub("", name).strip(" |–-")
+    return name or " ".join(str(value or "").split())
 
 
 def employer_from_text(text: str, title_candidates: Sequence[str] = ()) -> str:
@@ -252,6 +264,8 @@ def title_from_text(text: str, candidates: Sequence[str], fallback: str) -> str:
         pasted = _clean_title(lines[0])
         cleaned = [_clean_title(value) for value in candidates if _clean_title(value)]
         if cleaned and max(title_match_ratio(candidate, pasted) for candidate in cleaned) >= 0.8:
+            return pasted
+        if not cleaned and not _clean_title(fallback) and 5 <= len(pasted) <= 140:
             return pasted
     return _clean_title(fallback) or "Manual job"
 
@@ -620,7 +634,10 @@ def complete_pending(config, pending_path: str | Path, pending_id: str, text: st
     if len(clean_text) < 80:
         raise ValueError("Paste the complete advertisement text.")
     candidates = [str(row.get("title") or ""), *(str(item) for item in row.get("candidates", []))]
-    company = employer_from_text(clean_text, candidates) or " ".join(employer.split()) or str(row.get("employer") or "").strip()
+    # The employer she typed wins (2026-12-18: the line under the pasted title, "Stuttgart, Germany", became the
+    # employer and the letter's recipient).
+    company = " ".join(employer.split()) or employer_from_text(clean_text, candidates) or str(row.get("employer") or "").strip()
+    company = clean_employer(company)
     if not company:
         raise ValueError("Employer is missing. Add a line 'Unternehmen: ...' or type it in the employer field.")
     known = KnownPositions.load(config.application_archive_dir / "Bewerbungs_Tracker.xlsx", config.application_output_dir)

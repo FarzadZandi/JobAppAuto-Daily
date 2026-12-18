@@ -114,12 +114,13 @@ def where_is(town: str) -> tuple[float, float] | None:
 
 
 def towns_near(home: tuple[float, float], radius: int, *, own: str = "") -> list[str]:
-    """Up to MAX_EXTRA_TOWNS larger towns within her radius plus TOWN_RADIUS, the largest first, each at least
+    """Up to MAX_EXTRA_TOWNS larger towns within her radius (fix of 2026-12-17: not beyond it; Frankfurt, 114 km away,
+    was searched for a person in a mid-size city with 80 km), the largest first, each at least
     TOWN_RADIUS km from her town and from each other (Stuttgart takes in Ludwigsburg, Mannheim takes in Heidelberg)."""
     chosen: list[tuple[str, tuple[float, float]]] = []
     for name, lat, lon, _ in sorted(TOWNS, key=lambda item: -item[3]):
         point = (lat, lon)
-        if fold(name) == fold(own) or distance(home, point) > radius + TOWN_RADIUS:
+        if fold(name) == fold(own) or distance(home, point) > radius:
             continue
         if distance(home, point) < TOWN_RADIUS or any(distance(point, other) < TOWN_RADIUS for _, other in chosen):
             continue

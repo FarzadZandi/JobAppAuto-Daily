@@ -271,7 +271,7 @@ TASK_TITLES = {
 LEFT_OUT = ("moved_out", "far")
 PROFILE_OPTIONAL = (
     "salutation", "phone", "street", "house_number", "postal_code", "city", "german_level", "english_level",
-    "disability", "start_date", "salary", "notice_period", "relocation", "travel_willingness", "driving_licence",
+    "disability", "start_date", "salary", "salary_max", "notice_period", "relocation", "travel_willingness", "driving_licence",
     "work_authorisation_text",
 )
 
@@ -402,6 +402,25 @@ class Task:
         return {"name": self.name, "running": self.running, "failed": self.failed, "log": self.log[-60:], "steps": self.steps}
 
 
+def phone_for_forms(phone: str) -> dict[str, str]:
+    """The phone number for a form, digits only: "+49 170 1234567" typed as "170 1234567" was a wrong number on a real
+    form (2026-12-17). The CV and the letter keep the readable form with spaces."""
+    text = re.sub(r"\(0\)", "", phone.strip())
+    digits = re.sub(r"\D", "", text)
+    if not digits:
+        return {}
+    plus = text.startswith("+") or text.startswith("00")
+    if text.startswith("00"):
+        digits = digits[2:]
+    if not plus:
+        national = digits.lstrip("0")
+        return {"phone": digits, "phone_national": national} if digits.startswith("0") else {"phone": digits}
+    if digits.startswith("49"):
+        national = digits[2:].lstrip("0")
+        return {"phone": "+49" + national, "phone_country_code": "+49", "phone_national": national}
+    return {"phone": "+" + digits}
+
+
 class App:
     def __init__(self, config_path: str | Path) -> None:
         self.config_path = Path(config_path).resolve()
@@ -421,6 +440,7 @@ class App:
         self.last_draft_reason = ""  # why the last e-mail draft was not offered (Forms fix, 2026-12-12)
         self.answer_runner = subprocess.run
         self.agent_runner = subprocess.run      # Writer B's Claude Code session (tests put a stand-in here)
+        self._writing_all = False   # "Write letters now" runs (writer: agent)
         self.writer_notes: dict[str, str] = {}  # "Write again" with a note for Claude, per package
         self.writer_fallback: dict[str, str] = {}
         self.cv_states: dict[str, dict[str, object]] = {}
@@ -1011,6 +1031,11 @@ class App:
             return {"opened": "", "left": 0, "tracker_note": ""}
         row = rows[0]
         application_id = str(row["application_id"])
+        if self.needs_claude_letter(row):
+            if finish_done:
+                self._enqueue_io("status writes + tracker sync", lambda: (finish_done(), self._sync_after(config, outcome)))
+            return {"opened": "", "waiting": application_id, "title": row["title"], "employer": row["employer"],
+                    "message": self.letter_first(row), "left": len(rows), "tracker_note": ""}
         try:
             self.make_ready(application_id)      # outside the export window: build and export it first
         except ValueError as error:
@@ -1527,8 +1552,11 @@ class App:
         self._write_manifest(row, manifest)
         self.cv_pending.discard(application_id)
         self._check_written_package(folder)
+        self.prepare_errors.pop(application_id, None)
         export_started = time.perf_counter()
-        self._top_up_extension(self.current or application_id)
+        # This job on top of the window, whatever form is open: its PDFs are made now, then the record again with them.
+        self._top_up_extension(application_id)
+        self._check_written_package(folder)
         if self.current == application_id or rewrite == "opened":
             self._mark_opened(application_id)
         run = result["run"]
@@ -1613,7 +1641,8 @@ class App:
             manifest["cover_letter"] = str(name)     # the letter got a new name: the earlier file stayed locked
             self._write_manifest(row, manifest)
         self._check_written_package(folder)
-        self._top_up_extension(self.current or application_id)
+        self._top_up_extension(application_id)
+        self._check_written_package(folder)   # again with the new PDFs: the record is never older than they are
         left = agentwriter.open_items(folder)
         state = dict(self.letter_states.get(application_id) or {})
         self.letter_states[application_id] = {**state, "source": "agent", "state": "hold" if left else "ready",
@@ -1676,6 +1705,11 @@ class App:
             self._write_manifest(row, manifest)
         self.confirmed.add(application_id)
         if row["submission_status"] != "needs_hook":
+            if self.needs_claude_letter(row):
+                # A letter of the old writer is there (fix of 2026-12-17): Claude writes a new one; the old one stays
+                # until then.
+                self._start_letter(application_id, row, self._via(row, manifest), rewrite=str(row["submission_status"]))
+                return {"writing": True}
             return {"writing": False, "letter": True}
         self._start_letter(application_id, row, self._via(row, manifest))
         return {"writing": True}
@@ -1700,7 +1734,10 @@ class App:
         self.form_states.pop(application_id, None)
         self._mark_opened(application_id)
         self.current = application_id
-        self.opener([str(row["application_url"])])
+        # Through the app's /go/ page (Farzad, 2026-12-18): the extension binds the tab to this job, opens it in a window
+        # of its own and uploads the files there.
+        base = str(getattr(self, "base_url", "") or "")
+        self.opener([f"{base.rstrip('/')}/go/{application_id}" if base else str(row["application_url"])])
         return {"route": "form", "url": row["application_url"]}
 
     def daily_send(self, ids: list[str]) -> dict[str, object]:
@@ -1867,11 +1904,12 @@ class App:
 
     def upload_allowed(self, application_id: str) -> dict[str, object]:
         """Check the current local package before the extension uploads any files."""
-        from .gate import submission_allowed
+        from .gate import refresh_record, submission_allowed
         row = next((item for item in _queue_rows(self.config.application_output_dir)
                     if str(item["application_id"]) == application_id), None)
         if row is None or row["submission_status"] not in {"not_submitted", "approved", "opened"}:
             return {"allowed": False, "reason": "the package is not open for uploads"}
+        refresh_record(Path(str(row["package_dir"])), self.config)
         allowed, reason = submission_allowed(Path(str(row["package_dir"])), self.config, "fill")
         return {"allowed": allowed, "reason": reason}
 
@@ -1929,14 +1967,15 @@ class App:
         categories = package.get("attachment_categories") or {}
         attachments = [path(item) for item in categories.values()] if categories else [path(item) for item in package.get("attachments") or []]
         keep = ("salutation", "academic_title", "first_name", "last_name", "email", "phone", "street", "house_number",
-                "postal_code", "city", "country", "birth_date", "nationality", "german_level", "english_level",
-                "other_languages", "start_date", "notice_period", "salary", "driving_licence", "relocation",
+                "postal_code", "city", "state", "country", "birth_date", "nationality", "german_level", "english_level",
+                "other_languages", "start_date", "notice_period", "salary", "salary_max", "driving_licence", "relocation",
                 "travel_willingness", "work_authorisation_text", "linkedin", "highest_education")
         profile = dict(data.get("profile") or {})
         from .profilecheck import salary_confirmed
         confirmed_salary = salary_confirmed(Path(self.config.job_documents_dir))
         if not confirmed_salary:
             profile.pop("salary", None)
+            profile.pop("salary_max", None)
         held = bool(package.get("letter_hold") or package.get("letter_pending"))
         link, kind = self.form_link(row)
         from .applyroute import ad_source
@@ -1963,12 +2002,25 @@ class App:
     def _form_person_extra(self, profile: dict) -> dict[str, object]:
         """HQ Monday test, item 11: a date field gets the run date when she can start at once; every language of her
         CV data (a form with more rows gets them all); a salary she has not confirmed is marked provisional."""
-        extra: dict[str, object] = {}
+        extra: dict[str, object] = dict(phone_for_forms(str(profile.get("phone") or "")))
         if re.search(r"sofort|immediately|asap", str(profile.get("start_date") or ""), re.I):
             extra["start_date_iso"] = time.strftime("%Y-%m-%d")
         try:
             import yaml as _yaml_lib
             cv = _yaml_lib.safe_load(Path(self.config.cv_data_path).read_text(encoding="utf-8")) or {}
+            # Her employers by name (2026-12-18, Workday: "Haben Sie bereits für an employer gearbeitet?" stopped the form).
+            extra["employers"] = sorted({str(item.get("employer") or item.get("company") or "").strip()
+                                         for item in cv.get("work") or [] if isinstance(item, dict)} - {""})
+            # Her stations for experience rows a CV reader leaves half empty (SmartRecruiters, 2026-12-18: "Title" of the
+            # first employer row stayed empty and stopped the form).
+            extra["stations"] = [{"title": str(item.get("title") or ""), "employer": str(item.get("employer") or ""),
+                                  "city": str(item.get("city") or ""), "country": str(item.get("country") or ""),
+                                  "start": str(item.get("start") or ""), "end": str(item.get("end") or ""),
+                                  "current": bool(item.get("current"))}
+                                 for item in cv.get("work") or [] if isinstance(item, dict) and item.get("employer")]
+            extra["education_rows"] = [{key: str(item.get(key) or "") for key in
+                                        ("degree", "school", "field", "city", "country", "start", "end", "grade")}
+                                       for item in cv.get("education") or [] if isinstance(item, dict)]
             extra["languages"] = [{"language": str(item.get("language") or ""), "level": str(item.get("level") or "")}
                                   for item in cv.get("languages") or [] if isinstance(item, dict) and item.get("language")]
         except Exception:  # noqa: BLE001 - the levels of the profile only
@@ -1982,6 +2034,12 @@ class App:
             confirmed = False
         if profile.get("salary") and not confirmed:
             extra["salary_provisional"] = True
+        # Digits for a salary field (2026-12-18, Personio: "ab 50.000 EUR brutto pro Jahr" went into
+        # "Gehaltsvorstellung"); the first number of each text, "50.000" read as 50000.
+        for key in ("salary", "salary_max"):
+            found = re.search(r"\d{1,3}(?:[.\s]\d{3})+|\d{4,6}", str(profile.get(key) or ""))
+            if found:
+                extra[f"{key}_number"] = re.sub(r"\D", "", found.group(0))
         return extra
 
     def _form_answers(self, row, *, confirmed_salary: bool = True) -> dict[str, object]:
@@ -2005,6 +2063,34 @@ class App:
         return {"free_text": free, "known": before, "confirmed_experience": {
             item["id"]: {"station": item["station"], "statement": item["statement"]} for item in confirmed
         }}
+
+    def sent_seen(self, body: dict[str, object]) -> dict[str, object]:
+        """The extension saw the employer's confirmation in the tab that held the job's form (Farzad, 2026-12-18: a
+        sent application is recorded and its tab closed). Only the page's confirmation text marks a job as sent."""
+        application_id = str(body.get("id") or "")
+        confirmation = " ".join(str(body.get("confirmation") or "").split())[:250]
+        rows = {str(row["application_id"]): row for row in _queue_rows(self.config.application_output_dir)}
+        row = rows.get(application_id)
+        if row is None or not confirmation:
+            raise ValueError("Application ID or confirmation missing.")
+        if row["submission_status"] in {"submitted", "skipped", "expired"}:
+            return {"recorded": False, "status": row["submission_status"]}
+        for status in ("approved", "opened", "submitted"):
+            try:
+                set_application_status(self.config.application_output_dir, application_id, status)
+            except ValueError:
+                continue
+        manifest = self.manifest(row)
+        manifest["send_confirmation"] = confirmation
+        manifest["send_confirmation_page"] = str(body.get("page") or "")[:300]
+        answer = dict(manifest.get("daily_answer") or {})
+        answer.update({"result": "sent", "seen": datetime_now()})
+        manifest["daily_answer"] = answer
+        self._write_manifest(row, manifest)
+        self.send_results[application_id] = {"ok": True, "reason": "", "confirmation": confirmation, "at": datetime_now()}
+        self.record_outcome(application_id, "submitted")
+        self.sync_tracker(self.config)
+        return {"recorded": True, "confirmation": confirmation}
 
     def daily_sent(self, body: dict[str, object]) -> dict[str, object]:
         """The result of a send by Claude in Chrome after her yes; only a confirmation marks the job as sent."""
@@ -2332,6 +2418,68 @@ class App:
             return f"The CV file {cv} is missing in the package folder: run Prepare to rebuild the package."
         return ""
 
+    # -- Claude's letter before the form (fix of 2026-12-17): the form opens only with a quality record, and only
+    #    Claude's letter (writer: agent) gets one; so a job without it is written first, never just refused.
+
+    def needs_claude_letter(self, row: dict[str, object]) -> bool:
+        from .gate import gated_extension
+        if str(getattr(self.config, "writer", "classic")) != "agent" or not gated_extension(self.config):
+            return False
+        folder = Path(str(row["package_dir"]))
+        if _hook_source(folder) != "agent":
+            return True
+        # The app was closed while Claude's letter was being built (2026-12-17): no finished run and no record. Written
+        # again, instead of blocked for good with "no quality record".
+        from .agentwriter import current_letter
+        return not (folder / "quality.json").is_file() and not current_letter(folder)
+
+    def letter_first(self, row: dict[str, object]) -> str:
+        """Start Claude's letter and CV for this job, or say why they are not there yet."""
+        application_id = str(row["application_id"])
+        state = dict(self.letter_states.get(application_id) or {})
+        if application_id in self.letter_cancellations:
+            return f"{row['title']}: Claude is still writing the letter and the CV."
+        if state.get("state") in {"error", "limit", "knockout", "needs_ad", "kept"}:
+            return (f"{row['title']}: Claude could not write this letter ({state.get('text') or 'no reason given'}). "
+                    "Press Write again on this job, or Skip it.")
+        self.daily_write(application_id)
+        return (f"{row['title']}: Claude is now writing the letter and the CV for this job (one to three minutes). "
+                "When the notice \u201cletter ready\u201d appears, read them and open the form.")
+
+    def write_letters_agent(self) -> dict[str, object]:
+        """"Write letters now" with writer: agent: every open job without Claude's letter, one after the other."""
+        rows = [row for row in _queue_rows(self.config.application_output_dir)
+                if not row["legacy"] and row["submission_status"] in {"needs_hook", "not_submitted", "approved"}
+                and self.needs_claude_letter(row) and str(row["application_id"]) not in self.letter_cancellations]
+        if not rows:
+            raise ValueError("Every open job has Claude's letter already, or it is being written.")
+        if self._writing_all:
+            raise ValueError("Claude is already writing the letters, one job after the other.")
+        self._writing_all = True
+
+        def work() -> None:
+            try:
+                for row in rows:
+                    application_id = str(row["application_id"])
+                    try:
+                        self.daily_write(application_id)
+                    except ValueError:
+                        continue   # skipped or sent meanwhile
+                    while application_id in self.letter_cancellations and not self._stopping.is_set():
+                        time.sleep(0.5)
+                    if self._stopping.is_set() or (self.letter_states.get(application_id) or {}).get("state") == "limit":
+                        break
+            finally:
+                self._writing_all = False
+        self._start_background(work, name="jobfilter-letters-agent")
+        return {"started": "letters", "count": len(rows)}
+
+    def _pdf_outdated(self, folder: Path) -> bool:
+        """A CV or letter changed after its PDF was made: the form data hold the old PDF."""
+        return any(max((path.stat().st_mtime for path in folder.glob(f"{kind}*.docx")), default=0.0)
+                   > max((path.stat().st_mtime for path in folder.glob(f"{kind}*.pdf")), default=0.0)
+                   for kind in ("Lebenslauf", "Anschreiben"))
+
     def make_ready(self, application_id: str, *, wait: float = 15.0) -> dict[str, object]:
         """Make one open package ready for its form: build its CV PDF if it is missing and export it to the extension
         in addition to the window, then wait until its files are there. Nothing happens for a package already there."""
@@ -2340,13 +2488,20 @@ class App:
                     if item["application_id"] == application_id), None)
         if row is None or row["submission_status"] not in {"needs_hook", "not_submitted", "approved", "opened"}:
             raise ValueError("This application is no longer open.")
-        from .gate import gated_extension, submission_allowed
+        from .gate import gated_extension, refresh_record, submission_allowed
+        package = Path(str(row["package_dir"]))
         if gated_extension(config):
-            allowed, reason = submission_allowed(Path(str(row["package_dir"])), config, "fill")
+            if self.needs_claude_letter(row):
+                raise ValueError("Claude has not written the letter and the CV for this job yet.")
+            refresh_record(package, config)
+            allowed, reason = submission_allowed(package, config, "fill")
             if not allowed:
+                if reason.startswith("critical failure"):
+                    reason += ". Open Letter to read what the check found, then press Write again with a note."
                 self.prepare_errors[application_id] = reason
                 raise ValueError(reason)
-        if application_id in self.exported(config) and not self.attachments_changed(config):
+        if application_id in self.exported(config) and not self.attachments_changed(config) \
+                and not self._pdf_outdated(package):
             self.form_ready[application_id] = time.monotonic()
             self.prepare_errors.pop(application_id, None)
             return {"id": application_id, "prepared": False}
@@ -2372,6 +2527,8 @@ class App:
             raise
         finally:
             self.preparing.discard(application_id)
+        if gated_extension(config):
+            refresh_record(package, config)   # the PDFs just made are newer than the record
         self.prepare_errors.pop(application_id, None)
         return {"id": application_id, "prepared": True, "packages": list(result.get("packages") or [])}
 
@@ -2461,9 +2618,10 @@ class App:
         from .autofill import indexed_uploads
         manifest = self.manifest(row)
         blocker = self.draft_blocker(config, row, manifest)
-        from .gate import gated_extension, provisional_salary, submission_allowed
+        from .gate import gated_extension, provisional_salary, refresh_record, submission_allowed
         if not blocker and gated_extension(config):
             package = Path(str(row["package_dir"]))
+            refresh_record(package, config)
             allowed, reason = submission_allowed(package, config, "fill")
             blocker = provisional_salary(package, config) if allowed else reason
         if blocker:
@@ -2577,6 +2735,10 @@ class App:
                 # Filter quality (2026-12-11): a staffing agency's ad is marked in the queue.
                 "staffing_agency": bool(manifest.get("staffing_agency")),
                 "hook_source": _hook_source(folder),
+                "form_waiting": _form_waiting(folder) if str(row["submission_status"]) in
+                                {"not_submitted", "approved", "opened"} else "",
+                "needs_claude": str(row["submission_status"]) in {"needs_hook", "not_submitted", "approved", "opened"}
+                                and self.needs_claude_letter(row),
                 **letter_review(folder),
                 # Fix round (2026-12-12): an ad the app could not read shows "Paste the ad text".
                 "ad_unreadable": _ad_unreadable(folder),
@@ -2637,6 +2799,7 @@ class App:
             "tracker_exists": (config.application_archive_dir / TRACKER_NAME).exists(),
             "writer": config.letter_writer, **self.claude_found(),
             "writer_mode": str(getattr(config, "writer", "classic")),
+            "form_filler": str(getattr(config, "form_filler", "")),
             "ats_match": bool(_ats_on(config)),
             "queue_order": str(getattr(config, "queue_order", "lists")),
             "notices": self.notices[-5:],
@@ -2826,6 +2989,11 @@ class App:
         row, folder = self._cv_folder(application_id)
         if row["submission_status"] == "submitted":
             raise ValueError("This application is submitted: its CV stays as it was sent.")
+        if _hook_source(folder) == "agent":
+            # Fix of 2026-12-17: this list belongs to the CV before Claude wrote the job's own one; "Undo all" would
+            # silently replace Claude's CV.
+            raise ValueError("Claude wrote this CV together with the letter. To change it, open Letter and press Write "
+                             "again with a note, for example \u201ckeep the line about the market launch\u201d.")
         context = package_context(folder, self.config)
         record = dict(context["record"])
         update(record)
@@ -2898,6 +3066,8 @@ class App:
                 ads = max(0, int(body.get("max_ads") or 0))
                 limit = max(1, min(50, int(body.get("limit") or 10)))
                 commands = prepare_chain(ads, limit)
+            elif name == "letters" and not body.get("standard") and str(getattr(config, "writer", "classic")) == "agent":
+                return self.write_letters_agent()
             elif name == "letters":
                 commands = self.write_chain(standard=bool(body.get("standard")))
             elif name == "pdf":
@@ -3382,6 +3552,11 @@ class App:
             if application_id in self.letter_cancellations and status in {"skipped", "not_submitted"}:
                 self.letter_cancel_outcomes[application_id] = "skipped" if status == "skipped" else "later"
                 self.letter_cancellations[application_id].set()
+            if status == "submitted":
+                # A form Claude filled was never marked "opened": the person sent it in Chrome (2026-12-17).
+                waiting = next((row for row in _queue_rows(output) if row["application_id"] == application_id), None)
+                if waiting and waiting["submission_status"] == "not_submitted" and _form_waiting(Path(str(waiting["package_dir"]))):
+                    self._mark_opened(application_id)
             manifest = set_application_status(output, application_id, status)
             if status in {"skipped", "not_submitted"}:
                 self.confirmed.discard(application_id)
@@ -3516,6 +3691,20 @@ def _ats_on(config) -> bool:
     """ATS Match's own keyword window and CV writing. With Writer B (writer: agent) Claude reads the ad, writes the
     letter and the CV changes in one session and lists the keywords in the letter window: one click, no keyword step."""
     return bool(getattr(config, "ats_match", False)) and str(getattr(config, "writer", "classic")) != "agent"
+
+
+def _form_waiting(folder: Path) -> str:
+    """What is left on a form Claude filled and left open in Chrome, in one line, or "" (2026-12-17)."""
+    from .formfill import plain
+    try:
+        result = json.loads((folder / "form_result.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ""
+    if not isinstance(result, dict) or result.get("sent") or not result.get("fields_filled") \
+            or result.get("stopped_at") not in {"send", "consent", "captcha", "login", "account", "question", "cookie",
+                                                "attachment_size"}:
+        return ""
+    return plain(result)
 
 
 def _hook_source(folder: Path) -> str:
@@ -3717,6 +3906,8 @@ def make_handler(app: App) -> type[BaseHTTPRequestHandler]:
                 body = body if isinstance(body, dict) else {}
                 if body.get("check") is True:
                     self._guarded(lambda: app.upload_allowed(str(body.get("id") or "")))
+                elif body.get("sent_seen") is True:
+                    self._guarded(lambda: app.sent_seen(body))
                 else:
                     self._guarded(lambda: app.upload_report(body))
                 return
@@ -3823,6 +4014,7 @@ def serve(config_path: str | Path, *, port: int = 8791, open_browser: bool = Tru
         # The port is taken by something else, or by another folder's app: use a free port.
         server = server or ThreadingHTTPServer(("127.0.0.1", 0), make_handler(app))
     url = f"http://127.0.0.1:{server.server_address[1]}/"
+    app.base_url = url   # forms open through /go/<id>, so the extension binds the tab and gives the job its own window
     session = Path(app.config_path).parent / "out" / SESSION_FILE
     try:
         session.parent.mkdir(parents=True, exist_ok=True)

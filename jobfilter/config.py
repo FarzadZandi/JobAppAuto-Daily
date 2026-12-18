@@ -135,7 +135,7 @@ class Config:
     autofill_extension_dir: Path = Path("extension")
     application_archive_dir: Path = Path("Bewerbungen")
     letter_writer: str = "claude"
-    # writer (Writer B, Anahita app 2026-12-12): "agent" = on "Ich bewerbe mich" Claude Code runs as a session (Sonnet,
+    # writer (Writer B, Track B app 2026-12-12): "agent" = on "Ich bewerbe mich" Claude Code runs as a session (Sonnet,
     # thinking on) with the skill .claude/skills/jobappauto-write; it reads the package and Job App Docs and writes
     # only <package>/writer_out/ (letter, CV changes, keywords, notes). The app checks form and hard stops only and
     # shows the notes; no fact gate. "classic" = the letter_writer path. When Claude Code cannot be reached, the

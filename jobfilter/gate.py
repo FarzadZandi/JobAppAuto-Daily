@@ -54,6 +54,27 @@ def _record_time(record: dict[str, Any]) -> float:
         return 0.0
 
 
+def refresh_record(folder: Path, config) -> bool:
+    """Make the quality record again when it is missing although Claude's letter is there, or when only a PDF is newer
+    (the PDF export runs after the check). A DOCX newer than the record is left alone: submission_allowed then says
+    so. No model, no tokens (fix of 2026-12-17)."""
+    folder = Path(folder)
+    record = _json(folder / "quality.json")
+    if record.get("checks"):
+        at = _record_time(record)
+        if at >= _newest_document(folder):
+            return False
+        sources = [path.stat().st_mtime for pattern in ("Anschreiben*.docx", "Lebenslauf*.docx")
+                   for path in folder.glob(pattern)]
+        if any(changed > at for changed in sources):
+            return False
+    from .quality import build
+    try:
+        return bool(build(folder, config))
+    except Exception:  # noqa: BLE001 - without a record the gate stays closed and says why
+        return False
+
+
 def attachments_present(config) -> str:
     """"" when the required attachment exists and is no placeholder, else the reason."""
     docs = Path(getattr(config, "job_documents_dir", "") or "")

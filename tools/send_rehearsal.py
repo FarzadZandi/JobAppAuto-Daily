@@ -6,9 +6,11 @@ What it does, in a temporary folder:
    employer on this computer (127.0.0.1): three steps without a page load (her details; CV, letter and further
    documents; "Bewerbung absenden"), then a confirmation page. One job's employer shows an error page instead.
 2. The jobfilter app on a free port for this folder, and the daily run's question: what her phone would be asked.
+   Before the question, the forms of the two "yes" jobs are filled as the daily run does it, up to the send button, and
+   must pass the gate "ready" (fix of 2026-12-17: the gate of 15 Dec refused every job of this rehearsal).
 3. The answers: yes (sent, counted only with the page's confirmation), yes on the error page (sent, not counted),
    no (skipped for good), later (waits for her), no answer (counts as later). The two yes answers run in one
-   Claude in Chrome session, as on her phone.
+   Claude in Chrome session, as on her phone (so two sessions in all: fill, then send).
 4. A report: per job what the app recorded and what the test employer received, and the tokens per step.
 
 The extension's data is replaced by the fictional jobs while this runs and put back afterwards. Nothing leaves this
@@ -17,7 +19,7 @@ computer: the employer is local. Close the jobfilter window first (it would writ
 Usage (on the PC with Chrome, Claude in Chrome and the jobfilter extension loaded):
   "%LOCALAPPDATA%\\JobAppAuto\\venv\\Scripts\\python.exe" tools\\send_rehearsal.py
   python3 tools/send_rehearsal.py            (Mac)
-Options: --keep keeps the temporary folder; --out FILE writes the report there (default out/send_rehearsal.md).
+Options: --short only the one job that is sent (fewest tokens: still one fill and one send session); --keep keeps the temporary folder; --out FILE writes the report there (default out/send_rehearsal.md).
 """
 from __future__ import annotations
 
@@ -199,6 +201,9 @@ def build(root: Path, employer: Employer, extension_dir: Path) -> dict[str, str]
         "applicant_file_stem": "Lena_Muster", "daily_auto": 5, "daily_prepare": 5,
         "auto_send": True,   # fictional employer on a local page only
     }, allow_unicode=True), encoding="utf-8")
+    # The gate before uploads and before Send asks for the required attachment (jobfilter/gate.py).
+    (docs / "Anlagen").mkdir()
+    (docs / "Anlagen" / "Unterlagen_gesamt.pdf").write_bytes(_pdf(["Lena Muster", "Zeugnisse (Probe, fiktiv)"]))
     ids = {}
     for position, (case, application_id, _) in enumerate(JOBS, 1):
         title = f"Sachbearbeitung Vertriebsinnendienst (m/w/d) Probe {position}"
@@ -220,6 +225,14 @@ def build(root: Path, employer: Employer, extension_dir: Path) -> dict[str, str]
                     "confirmed_at": "2026-12-13T12:00:00", "standard_letter_ok": True, "cv_final": True,
                     "letter_writer": "probe", "full_text": title, "primary_cv_family": "B01 Probe"}
         (folder / "application.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=1), encoding="utf-8")
+        # ... and for a current quality record. The letters here are fictional stubs, so the record is one too.
+        (folder / "hook.json").write_text(json.dumps({"source": "agent", "intro": "Probe", "company_paragraph": "Probe"}),
+                                          encoding="utf-8")
+        now = time.time() + 1
+        (folder / "quality.json").write_text(json.dumps({
+            "checks": {"letter_form": {"ok": True, "what": "rehearsal", "detail": []}}, "checked_at": now,
+            "time": time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(now)), "ok": True, "blocked": False,
+            "severity": {"critical": [], "important": [], "optimisation": []}, "line": "rehearsal"}), encoding="utf-8")
         employer.titles[application_id] = title
         ids[case] = application_id
     return ids
@@ -242,7 +255,8 @@ def _usage(root: Path) -> list[dict[str, Any]]:
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
 
 
-def rehearse(root: Path, extension_dir: Path, *, fill_all: Callable | None = None, say=print) -> dict[str, Any]:
+def rehearse(root: Path, extension_dir: Path, *, fill_all: Callable | None = None, say=print,
+             short: bool = False) -> dict[str, Any]:
     """The whole path; returns the report's facts. ``fill_all`` replaces Claude in Chrome in the tests only."""
     from jobfilter import daily, formfill
     from jobfilter.config import Config
@@ -260,6 +274,19 @@ def rehearse(root: Path, extension_dir: Path, *, fill_all: Callable | None = Non
         client = daily.Client(url, app.token, timeout=60)
         if fill_all is not None:
             formfill.fill_all = fill_all          # tests only
+        # The forms first, as in a daily run: one Claude in Chrome session fills them and stops before Send.
+        wanted = [ids["yes"]] if short else [ids["yes"], ids["yes_error_page"]]
+        extras: dict[str, dict] = {}
+        started = time.perf_counter()
+        fillable = daily.gated(root, wanted, config, extras, "fill")
+        daily.Run(root, client).forms(fillable, config, extras)
+        passed = daily.gated(root, fillable, config, extras, "ready")
+        session = _usage(root)
+        steps.append({"step": f"fill ({len(wanted)} form(s), one session)", "seconds": round(time.perf_counter() - started, 1),
+                      "tokens": sum(int(item.get("tokens") or 0) for item in session), "ready": len(passed),
+                      "why_not": {key: str(value.get("gate") or "") for key, value in extras.items() if value.get("gate")},
+                      "received_before_yes": sum(len(items) for items in employer.received.values())})
+        say(f"fill: {len(passed)} of {len(wanted)} ready")
         # The question: the daily run's READY list, and what the phone is asked (no model: 0 tokens).
         ready = [{"id": application_id, "employer": "Probe GmbH", "title": employer.titles[application_id],
                   "why": "Probe", "letter": "geschrieben"} for application_id in ids.values()]
@@ -273,9 +300,9 @@ def rehearse(root: Path, extension_dir: Path, *, fill_all: Callable | None = Non
         # yes for two jobs: one Claude in Chrome session sends both.
         before = len(_usage(root))
         started = time.perf_counter()
-        daily.answer(root, client, ["yes", ids["yes"], ids["yes_error_page"]], config)
+        daily.answer(root, client, ["yes", *wanted], config)
         session = _usage(root)[before:]
-        steps.append({"step": "yes (2 jobs, one send session)", "seconds": round(time.perf_counter() - started, 1),
+        steps.append({"step": f"yes ({len(wanted)} job(s), one send session)", "seconds": round(time.perf_counter() - started, 1),
                       "tokens": sum(int(item.get("tokens") or 0) for item in session),
                       "startup_tokens": next((item.get("startup_tokens") for item in session if item.get("startup_tokens")), None),
                       "tools_loaded": next((item.get("tools_loaded") for item in session if item.get("tools_loaded")), None),
@@ -292,6 +319,8 @@ def rehearse(root: Path, extension_dir: Path, *, fill_all: Callable | None = Non
         status = client.get("api/daily-status?ids=" + ",".join(ids.values()))["packages"]
         jobs = []
         for case, application_id, kind in JOBS:
+            if short and case == "yes_error_page":
+                continue   # not answered in the short run
             item = status.get(application_id) or {}
             result_file = next((root / "out" / "applications").glob(f"{application_id}_*/send_result.json"), None)
             result = json.loads(result_file.read_text(encoding="utf-8")) if result_file else {}
@@ -333,6 +362,11 @@ def verdict(report: dict[str, Any]) -> list[str]:
         if answer != expected_answer:
             problems.append(f"answer {answer!r} instead of {expected_answer!r}")
         lines.append(f"{job['case']}: " + ("OK" if not problems else "; ".join(problems)))
+    fill = next((step for step in report["steps"] if str(step.get("step")).startswith("fill")), {})
+    problems = [f"{key}: {why}" for key, why in (fill.get("why_not") or {}).items()]
+    if fill.get("received_before_yes"):
+        problems.append("a form was sent before her yes")
+    lines.insert(0, "fill: " + ("OK" if not problems else "; ".join(problems)))
     return lines
 
 
@@ -357,6 +391,7 @@ def markdown(report: dict[str, Any]) -> str:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--short", action="store_true", help="one application only: the fewest tokens")
     parser.add_argument("--keep", action="store_true", help="keep the temporary folder")
     parser.add_argument("--out", default=str(ROOT / "out" / "send_rehearsal.md"))
     args = parser.parse_args(argv)
@@ -365,7 +400,7 @@ def main(argv: list[str] | None = None) -> int:
         else ROOT / "extension"
     root = Path(tempfile.mkdtemp(prefix="jobfilter_rehearsal_"))
     try:
-        report = rehearse(root, Path(extension_dir))
+        report = rehearse(root, Path(extension_dir), short=args.short)
     finally:
         if not args.keep:
             shutil.rmtree(root, ignore_errors=True)

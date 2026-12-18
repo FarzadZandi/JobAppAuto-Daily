@@ -540,7 +540,9 @@ def main(argv: list[str] | None = None) -> int:
         workbook_path = args.workbook or config.application_workbook
         jobs = _load_prepare_jobs(
             workbook_path,
-            max_age_days=3650 if rebuild_only else config.application_max_age_days,
+            # A job chosen by hand (--job-url: "Prepare anyway", a pasted link) is prepared whatever its age
+            # (2026-12-18: older ads of the manual list and PRIORITY jobs gave "No scored job found").
+            max_age_days=3650 if rebuild_only or args.job_url else config.application_max_age_days,
             include_other_formats=rebuild_only or bool(args.job_url),
             formats=config.application_formats,
         )
