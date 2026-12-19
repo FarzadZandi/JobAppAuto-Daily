@@ -202,3 +202,34 @@ def submission_allowed(folder: Path, config, stage: str = "send") -> tuple[bool,
         if salary:
             return False, salary
     return True, ""
+
+
+SEND_ATTEMPT = "send_attempt.json"
+ATTEMPTED = ("a send was already started for this job and its outcome is not confirmed: look at the employer's page "
+             "and set the job to Submitted or Not sent by hand")
+
+
+def claim_send(folder: Path, by: str) -> tuple[bool, str]:
+    """Release 11 (Codex review of release 10): one automatic send attempt per job, whatever path starts it (the
+    extension's Send press or the Claude in Chrome send session) and however often the app, the extension's worker
+    or a run restarts. The claim is a file created atomically in the package folder; a second claim is refused, and
+    only the person clears it ("Not sent" in the app removes the file)."""
+    import os
+    path = Path(folder) / SEND_ATTEMPT
+    try:
+        handle = os.open(str(path), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+    except FileExistsError:
+        return False, ATTEMPTED
+    except OSError as error:
+        return False, f"the send claim could not be written ({error}); nothing is sent"
+    with os.fdopen(handle, "w", encoding="utf-8") as stream:
+        json.dump({"by": by, "at": datetime.now().isoformat(timespec="seconds")}, stream)
+    return True, ""
+
+
+def release_send(folder: Path) -> None:
+    """The person said the job was not sent: the next attempt is allowed again."""
+    try:
+        (Path(folder) / SEND_ATTEMPT).unlink()
+    except OSError:
+        pass

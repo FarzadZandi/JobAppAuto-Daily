@@ -151,6 +151,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message.type === 'jf-app-ready') registerApp(sender.tab.id);
   if (message.type === 'jf-contact') onContact(sender.tab.id, message);
   if (message.type === 'jf-fields-grown') handle(sender.tab.id, 0, true);
+  if (message.type === 'jf-send-press' && sender.tab) {
+    tabsState().then(async (tabs) => {
+      const entry = tabs[sender.tab.id];
+      if (entry && entry.uploaded) { entry.pressedAt = Date.now(); await saveEntry(sender.tab.id, entry); }
+    });
+  }
   if (message.type === 'jf-files-grown') {
     // At most three refills per tab in two minutes (the upload loop of 2026-12-18).
     const tabId = sender.tab.id;
@@ -263,6 +269,13 @@ async function onAppMessage(payload) {
     chrome.runtime.sendMessage({ type:'jf-panel-bank-saved', payload }).catch(() => {});
     return;
   }
+  if (payload.action === 'send-unlock' && payload.id) {
+    const locks = (await chrome.storage.local.get('sendLocks')).sendLocks || {};
+    delete locks[String(payload.id)];
+    await chrome.storage.local.set({ sendLocks: locks });
+    sendingNow.delete(`job:${String(payload.id)}`);
+    return;
+  }
   if (payload.action === 'send') {
     const pkgId = String(payload.id || '');
     const requestId = String(payload.requestId || '');
@@ -270,7 +283,15 @@ async function onAppMessage(payload) {
     // job) arriving together can never both reach the Send button.
     if (!pkgId || !requestId || sendingNow.has(requestId) || sendingNow.has(`job:${pkgId}`)) return;
     sendingNow.add(requestId); sendingNow.add(`job:${pkgId}`);
-    setTimeout(() => sendingNow.delete(`job:${pkgId}`), 10 * 60 * 1000);
+    // Release 11 (Codex review of release 10): the job's lock is kept on disk (chrome.storage.local), so a restart
+    // of this worker, a later hour or a new request id never leads to a second press. Only the app clears it, when
+    // the person says the job was not sent (action "send-unlock").
+    const locks = (await chrome.storage.local.get('sendLocks')).sendLocks || {};
+    if (locks[pkgId]) {
+      toApp({ action: 'send-result', id: pkgId, requestId, ok: false,
+        reason: 'a send was already started for this job; look at the employer page and set it by hand' });
+      return;
+    }
     const done = await session('sendDone', {});
     if (done[requestId]) return;   // one press per request, never twice
     done[requestId] = Date.now();
@@ -280,6 +301,10 @@ async function onAppMessage(payload) {
       const tabs = await tabsState();
       tabId = Number(Object.keys(tabs).find((key) => tabs[key] && tabs[key].id === pkgId) || 0);
       if (!tabId) await sleep(500);
+    }
+    if (tabId) {   // locked before the press; a job whose form is not open was never pressed and stays free
+      locks[pkgId] = { requestId, at: Date.now() };
+      await chrome.storage.local.set({ sendLocks: locks });
     }
     const result = tabId ? await sendForm(tabId) : { ok: false, reason: 'the form of this job is not open in the browser' };
     toApp({ action: 'send-result', id: pkgId, requestId, ...result });
@@ -707,29 +732,59 @@ async function checkSent(tabId) {
     const [found] = await chrome.scripting.executeScript({ target: { tabId }, func: () => {
       const visible = Array.from(document.querySelectorAll('input[type="file"], button[type="submit"], input[type="submit"]'))
         .filter((el) => el.offsetParent !== null).length;
+      // A press on a send-like button or a form submit in this tab is told to the worker once per page.
+      if (!window.__jfPressWatch) {
+        window.__jfPressWatch = true;
+        const tell = () => { try { chrome.runtime.sendMessage({ type: 'jf-send-press' }); } catch (error) { /* gone */ } };
+        document.addEventListener('submit', tell, true);
+        document.addEventListener('click', (event) => {
+          const el = event.target && event.target.closest ? event.target.closest('button, input[type="submit"], [role="button"], a') : null;
+          const text = el ? `${el.innerText || ''} ${el.value || ''} ${el.getAttribute('aria-label') || ''}`.toLowerCase() : '';
+          if (/absenden|abschicken|senden|einreichen|bewerbung|bewerben|submit|send|apply|finish|fertig|abschlie/.test(text)) tell();
+        }, true);
+      }
       return { text: `${document.title}\n${String(document.body ? document.body.innerText : '').slice(0, 5000)}`, visible };
     } });
     seen = found && found.result;
   } catch (error) { return; }
-  const match = seen && SENT.exec(seen.text);
-  if (!match || seen.visible > 2) return;   // a form still on the page: an intro line, not the confirmation
-  entry.sentSeen = true;
-  await saveEntry(tabId, entry);
+  if (!seen) return;
+  const match = SENT.exec(seen.text);
+  // Release 11 (Codex review of release 10): a thank-you sentence alone proves nothing. Needed, in this order: the
+  // job's form seen in this tab (its controls visible) without that sentence; a press on a send button here in the
+  // last 30 minutes; then the sentence on a page where no upload or send control is left.
+  if (seen.visible > 0) {
+    if (!entry.formSeen || entry.thanksAtForm !== Boolean(match)) {
+      entry.formSeen = true;
+      entry.thanksAtForm = Boolean(match);
+      await saveEntry(tabId, entry);
+    }
+    return;
+  }
+  const pressed = Date.now() - Number(entry.pressedAt || 0) <= 30 * 60 * 1000;
+  if (!match || !entry.formSeen || entry.thanksAtForm || !pressed) return;
   const tab = await chrome.tabs.get(tabId).catch(() => null);
+  if (!tab) return;
+  entry.sentSeen = true;
+  entry.sentUrl = tab.url || '';
+  await saveEntry(tabId, entry);
   const line = seen.text.split('\n').find((text) => SENT.test(text)) || match[0];
-  await reportToApp(entry, { id: entry.id, sent_seen: true, confirmation: line.trim().slice(0, 250), page: tab ? tab.url : '' });
+  await reportToApp(entry, { id: entry.id, sent_seen: true, evidence: 'form+press+new confirmation',
+    confirmation: line.trim().slice(0, 250), page: tab.url || '' });
   setTimeout(() => closeSent(tabId, entry.id).catch(() => {}), 4000);
 }
 
-// A sent job's window closes with it (Farzad, 2026-12-18): every other tab of that window is this job's, empty
-// ("New Tab"), or the app's own page; a window that holds another job keeps it, and only the sent tab closes.
+// The sent job's tab closes (Farzad, 2026-12-18). Release 11 (Codex review of release 10): checked again at the
+// moment of closing: the tab is still this job's and still on the confirmation page. Its window closes with it only
+// when every other tab there is an empty new tab; a tab of the app, of another job or of anything else keeps the
+// window open, and only the sent tab closes.
 async function closeSent(tabId, jobId) {
   const tab = await chrome.tabs.get(tabId);
   const tabs = await tabsState();
+  const entry = tabs[tabId];
+  if (!entry || entry.id !== jobId || !entry.sentSeen || (tab.url || '') !== entry.sentUrl) return;
   const others = (await chrome.tabs.query({ windowId: tab.windowId })).filter((item) => item.id !== tabId);
-  const spare = (item) => /^(?:chrome:\/\/newtab|about:blank|chrome:\/\/new-tab-page|http:\/\/(?:127\.0\.0\.1|localhost):)/.test(item.url || item.pendingUrl || '')
-    || (tabs[item.id] && tabs[item.id].id === jobId);
-  if (others.length && others.every(spare)) await chrome.windows.remove(tab.windowId);
+  const empty = (item) => !tabs[item.id] && /^(?:chrome:\/\/newtab|about:blank|chrome:\/\/new-tab-page)/.test(item.url || item.pendingUrl || '');
+  if (others.length && others.every(empty)) await chrome.windows.remove(tab.windowId);
   else await chrome.tabs.remove(tabId);
 }
 chrome.alarms.create('jf-sent', { periodInMinutes: 0.5 });

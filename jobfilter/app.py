@@ -1761,6 +1761,11 @@ class App:
                     if not allowed:
                         refused[application_id] = why
                         continue
+                from .gate import claim_send
+                claimed, why = claim_send(Path(str(row["package_dir"])), "extension")
+                if not claimed:
+                    refused[application_id] = why
+                    continue
                 self.send_results.pop(application_id, None)
                 self.send_requests[application_id] = {"id": application_id, "requestId": secrets.token_hex(6),
                                                       "at": datetime_now()}
@@ -2075,6 +2080,12 @@ class App:
             raise ValueError("Application ID or confirmation missing.")
         if row["submission_status"] in {"submitted", "skipped", "expired"}:
             return {"recorded": False, "status": row["submission_status"]}
+        # Release 11 (Codex review of release 10): a thank-you sentence alone records nothing. The extension must have
+        # seen this job's form with its files, a press on a send button in that tab, and then a confirmation that was
+        # not on the page before; and the form must have been filled for this job. Otherwise she sets it by hand.
+        folder = Path(str(row["package_dir"]))
+        if body.get("evidence") != "form+press+new confirmation" or not (folder / "form_result.json").is_file():
+            return {"recorded": False, "status": row["submission_status"], "why": "no proof of a send; set it by hand"}
         for status in ("approved", "opened", "submitted"):
             try:
                 set_application_status(self.config.application_output_dir, application_id, status)
@@ -3560,6 +3571,11 @@ class App:
             manifest = set_application_status(output, application_id, status)
             if status in {"skipped", "not_submitted"}:
                 self.confirmed.discard(application_id)
+            if status == "not_submitted":   # her word that nothing was sent: the next send attempt is allowed again
+                from .gate import release_send
+                for item in _queue_rows(output):
+                    if item["application_id"] == application_id:
+                        release_send(Path(str(item["package_dir"])))
             self.record_outcome(application_id, status)
             return {"status": manifest["submission_status"], "tracker_note": self.sync_tracker(config)}
         if path == "/api/prepare-open":
@@ -3573,7 +3589,11 @@ class App:
                 try:
                     self.make_ready(application_id)   # a no-op when the package is in the extension already
                 except ValueError:
-                    pass
+                    # Release 11 (Codex review of release 10): an automatic caller (the daily run's "open for her")
+                    # gets the failure; nothing opens for a package that is not ready. A click in the app still
+                    # opens the form best effort, as before.
+                    if body.get("strict"):
+                        raise
             if row["submission_status"] == "needs_hook":
                 self.current = application_id
                 via = self.open_route(self.config, row)

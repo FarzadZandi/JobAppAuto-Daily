@@ -163,14 +163,25 @@ def _motive(line: str) -> bool:
     return bool(_MOTIVE.search(folded) or employer_subject) and not _OWN_DEED.search(folded)
 
 
-_SELF = re.compile(r"\b(?:ich|mein\w*|mir)\b")
+_SELF = re.compile(r"\b(?:ich|mein\w*|mir|mich)\b")
+# Words that make a sentence a statement about the applicant, whoever its subject is (Codex review of release 10:
+# "Leitung Ihres Einkaufs seit 2022", "Als SAP-Experte reizt mich Ihr Team", "Mit einem Master in Informatik ...",
+# "Mit zehn Jahren SAP-Erfahrung unterstützt Sie ein Profi", "Ihre Einkaufsprozesse wurden ... optimiert").
+_CLAIM_SIGNS = re.compile(
+    r"\bseit\b|\b(?:19|20)\d\d\b|\bjahr(?:e|en|elang)?\b|\b\w*jaehrig\w*|\berfahr\w*|\bpraxis\b|\bkenntnis\w*|\bwissen\b|"
+    r"\bexpert\w*|\bprofi\w*|\bspezialist\w*|\bfachkraft\b|\bfachfrau\b|\bfachmann\b|\bals\s+\w|"
+    r"\bmaster\b|\bbachelor\b|\bdiplom\w*|\bstudi\w*|\babschluss\w*|\bausbildung\b|\bausgebildet\w*|\bzertifi\w*|"
+    r"\bpromotion\b|\bleitung\b|\bleiter(?:in)?\b|\bverantwort\w*|\beigenverantwort\w*|\bselbststaendig\b|"
+    r"\b(?:wurde|wurden|worden|habe|hat|hatte|haben|war|waren)\b|\b\w+(?:iert|ierte|ierten)\b|\bge\w{3,}t\b|"
+    r"\bbringe\b|\bmitbring\w*|\beingebracht\b|\bbeherrsch\w*|\bsicher im\b|\bfundiert\w*|\bversiert\w*|\broutin\w*")
 
 
 def _speaks_of_herself(line: str) -> bool:
-    """HQ, release 10: the employer and motive exceptions hold only for a sentence that says nothing of her beyond the
-    motive words. "Gern bringe ich meine SAP-Erfahrung bei Ihnen ein" and "Dass Sie auf SAP setzen, passt zu meiner
-    SAP-Praxis" name her experience and are checked as claims."""
-    return bool(_SELF.search(_MOTIVE.sub(" ", fold(line))))
+    """HQ, releases 10 and 11: the employer and motive exceptions hold only for a sentence that says nothing of the
+    applicant beyond the motive words: no "ich/mein/mir", and none of the words of experience, qualification, role,
+    time or past action. Everything else is checked as a claim."""
+    folded = _MOTIVE.sub(" ", fold(line))
+    return bool(_SELF.search(folded) or _CLAIM_SIGNS.search(folded))
 
 
 def classify(row: Mapping[str, Any], line: str, *, title: str = "") -> str:
@@ -280,8 +291,13 @@ def in_her_records(row: Mapping[str, Any], line: str, her_text: str = "", basic_
     in_line = [name for name in names if exact(name, line)]
     if her_text and any(exact(name, her_text) for name in in_line):
         return True
-    if basic_text and BASIC.search(line) and any(exact(name, basic_text) for name in in_line):
-        return True
+    # The basic-knowledge words must stand in the clause that holds the term (Codex review of release 10: "Ich nutzte
+    # SAP täglich; Grundkenntnisse in Excel" passed for SAP).
+    if basic_text and any(exact(name, basic_text) for name in in_line):
+        clauses = [part for part in re.split(r"[;.!?]|,\s|\s(?:und|sowie|aber|sondern)\s", str(line)) if part.strip()]
+        holding = [part for part in clauses if any(exact(name, part) for name in in_line)]
+        if holding and all(BASIC.search(part) for part in holding):
+            return True
     if her_text and not in_line:
         words = _content_words(row.get("term"))
         folded = fold(her_text)

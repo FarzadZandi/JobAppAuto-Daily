@@ -53,7 +53,7 @@ def _open_for_her(client, application_id: str, step: str) -> dict[str, Any]:
     PDFs into the package folder ("Company - Job") and the page opens in a window of its own and stays open for her
     (Farzad, 2026-12-18). Best effort: a failure is noted, the run goes on."""
     try:
-        client.post("api/open", {"id": application_id})
+        client.post("api/open", {"id": application_id, "strict": True})
         return {"opened_for_her": True, "her_step": step}
     except Exception as error:  # noqa: BLE001
         return {"opened_for_her": False, "her_step": step, "open_problem": str(error)[:160]}
@@ -1608,7 +1608,15 @@ def send(folder: Path, client: Client, ids: list[str] | str, config, daily: "Run
             extras.setdefault(application_id, {})["gate"] = "approved, send it yourself (auto_send is off)"
         allowed: list[str] = []
     else:
-        allowed = gated(folder, ids, config, extras, "send")
+        from .gate import claim_send
+        dirs = _package_dirs(folder)
+        allowed = []
+        for application_id in gated(folder, ids, config, extras, "send"):
+            claimed, why = claim_send(dirs[application_id], "claude") if application_id in dirs else (False, "package not found")
+            if claimed:
+                allowed.append(application_id)
+            else:
+                extras.setdefault(application_id, {})["gate"] = why
     results = daily.forms(allowed, config, extras, mode="send") if allowed else {}
     recorded = []
     for application_id in ids:
