@@ -614,7 +614,31 @@ async function bindGo(tabId, url, id) {
   const app = new URL(url).origin;
   await saveEntry(tabId, { id, hops: 0, done: {}, asked: {}, questions: {}, fieldSets: {}, bound: true, boundAt: Date.now(), app });
   await chrome.storage.session.set({ appOrigin: app });
+  await moveEarlierJobs(tabId, id);
   await ownWindow(tabId);
+}
+
+// Claude in Chrome keeps one tab group for its sessions, so the jobs of one run piled up in one window (real run
+// 2026-12-19). When a new job is bound, the tabs of every earlier job in the same window (its form session is over)
+// move out, each job into a window of its own, where she finds it and goes on when she wants.
+async function moveEarlierJobs(tabId, id) {
+  try {
+    const tab = await chrome.tabs.get(tabId);
+    const tabs = await tabsState();
+    const byJob = {};
+    for (const item of await chrome.tabs.query({ windowId: tab.windowId })) {
+      const entry = tabs[item.id];
+      if (item.id === tabId || !entry || !entry.id || entry.id === id || entry.sentSeen) continue;
+      (byJob[entry.id] = byJob[entry.id] || []).push(item.id);
+    }
+    for (const ids of Object.values(byJob)) {
+      if (ids.length && (await chrome.tabs.get(ids[0]).catch(() => null)) && (await chrome.tabs.get(ids[0])).groupId !== -1) {
+        await chrome.tabs.ungroup(ids).catch(() => {});
+      }
+      const fresh = await chrome.windows.create({ tabId: ids[0], focused: false });
+      if (ids.length > 1) await chrome.tabs.move(ids.slice(1), { windowId: fresh.id, index: -1 }).catch(() => {});
+    }
+  } catch (error) { /* the tabs stay where they are */ }
 }
 
 // Every job opens in a window of its own (Farzad, 2026-12-18: the forms to send got lost among the tabs of earlier

@@ -235,6 +235,54 @@ APP_VERSION = hashlib.sha256(
 ).hexdigest()[:12]
 OPEN_STATUSES = ("not_submitted", "approved", "opened")
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+
+def _own_group() -> dict[str, object]:
+    """Popen options that give a child its own process group (POSIX), so a stop ends it and every process it
+    started (the Claude sessions of a daily run) at once (Farzad, 2026-12-19: a running search could not be stopped)."""
+    return {"start_new_session": True} if os.name == "posix" else {}
+
+
+def keep_awake(pid: int) -> None:
+    """On a Mac, the computer stays awake (no sleep, no display off, no screen saver) while this process runs
+    (Farzad, 2026-12-19: ``caffeinate -dimsu`` for the runs). It ends by itself with the process."""
+    if sys.platform != "darwin" or not shutil.which("caffeinate"):
+        return
+    try:
+        subprocess.Popen(["caffeinate", "-dimsu", "-w", str(int(pid))], stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError:
+        pass
+
+
+def end_group(process: "subprocess.Popen | None", grace: float = 5.0) -> bool:
+    """Ends a child and everything it started; True when one was running."""
+    if process is None or process.poll() is not None:
+        return False
+    try:
+        if os.name == "posix":
+            import signal
+            os.killpg(process.pid, signal.SIGTERM)
+        else:
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(process.pid)], capture_output=True,
+                           creationflags=NO_WINDOW)
+    except (OSError, ProcessLookupError):
+        try:
+            process.terminate()
+        except OSError:
+            pass
+    try:
+        process.wait(grace)
+    except subprocess.TimeoutExpired:
+        try:
+            if os.name == "posix":
+                import signal
+                os.killpg(process.pid, signal.SIGKILL)
+            else:
+                process.kill()
+        except (OSError, ProcessLookupError):
+            pass
+    return True
 # Job boards: their pages are never the employer's form; career words mark an apply link in an ad's text.
 from .applyroute import CAREER, JOB_BOARD  # noqa: E402 - one list for the route and the form link
 
@@ -356,8 +404,10 @@ class Task:
                     [sys.executable, "-m", "jobfilter", "--config", str(self.config_path), *command],
                     stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, cwd=self.config_path.parent,
                     env=environment, text=True, encoding="utf-8", errors="replace", creationflags=NO_WINDOW,
+                    **_own_group(),
                 )
                 self.process = process
+                keep_awake(process.pid)
                 assert process.stdout is not None
                 for line in process.stdout:
                     self.log.append(line.rstrip())
@@ -388,12 +438,8 @@ class Task:
 
     def stop(self, timeout: float = 10.0) -> None:
         self.stop_requested.set()
-        process = self.process
-        if process is not None and process.poll() is None:
-            try:
-                process.terminate()
-            except OSError:
-                pass
+        if end_group(self.process):
+            self.log.append("Stopped by the person.")
         thread = self.thread
         if thread is not None and thread is not threading.current_thread():
             thread.join(timeout)
@@ -1772,15 +1818,42 @@ class App:
                 queued.append(application_id)
         return {"queued": queued, "refused": refused}
 
-    def daily_one(self, application_id: str) -> dict[str, object]:
+    def daily_one(self, application_id: str, signed_in: bool = False) -> dict[str, object]:
         """"Write and fill now" for a job of "Next": the daily run's one command as its own process (letter, then
-        the form by Claude in Chrome); the Today card shows the result when it is done."""
+        the form by Claude in Chrome); the Today card shows the result when it is done. ``signed_in``: she has signed
+        in on the job's page (an account or login site), so the form session runs for it this once."""
         if not any(str(row["application_id"]) == application_id for row in _queue_rows(self.config.application_output_dir)):
             raise ValueError("Application ID not found.")
-        subprocess.Popen([sys.executable, "-m", "jobfilter.daily", "one", application_id, "--config", str(self.config_path)],
-                         cwd=str(self.config_path.parent), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                         stderr=subprocess.DEVNULL, creationflags=NO_WINDOW)
+        environment = dict(os.environ, **({"JOBFILTER_SIGNED_IN": application_id} if signed_in else {}))
+        self._child(subprocess.Popen([sys.executable, "-m", "jobfilter.daily", "one", application_id, "--config",
+                                      str(self.config_path)], cwd=str(self.config_path.parent), env=environment,
+                                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                     creationflags=NO_WINDOW, **_own_group()))
         return {"started": True}
+
+    def _child(self, process: "subprocess.Popen") -> "subprocess.Popen":
+        """A daily-run process started by the app: kept awake on a Mac and listed for "Stop all"."""
+        children = self.__dict__.setdefault("children", [])
+        children[:] = [item for item in children if item.poll() is None]
+        children.append(process)
+        keep_awake(process.pid)
+        return process
+
+    def stop_all(self) -> dict[str, object]:
+        """The stop switch (Farzad, 2026-12-19): ends the running step (search, prepare, letters) and every daily
+        run, letter and form session the app started, with all their child processes. Finished packages stay."""
+        stopped = []
+        if self.task.running:
+            name = self.task.name or "step"
+            self.task.stop(10.0)
+            stopped.append(name)
+        for process in list(self.__dict__.get("children", [])):
+            if end_group(process):
+                stopped.append(f"run {process.pid}")
+        self.__dict__["children"] = []
+        for cancellation in tuple(self.letter_cancellations.values()):
+            cancellation.set()
+        return {"stopped": stopped}
 
     def daily_anyway(self, application_id: str) -> dict[str, object]:
         """"Apply anyway" for a job the check left out: it goes to "Next, when you are here" (no tokens yet)."""
@@ -1833,9 +1906,10 @@ class App:
             self._write_manifest(row, manifest)
         elif answer == "yes" and by == "window" and str(getattr(self.config, "form_filler", "claude")) == "claude":
             # Claude in Chrome sends it: the same command as the phone answer, as its own process.
-            subprocess.Popen([sys.executable, "-m", "jobfilter.daily", "send", application_id, "--config", str(self.config_path)],
-                             cwd=str(self.config_path.parent), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                             stderr=subprocess.DEVNULL, creationflags=NO_WINDOW)
+            self._child(subprocess.Popen([sys.executable, "-m", "jobfilter.daily", "send", application_id, "--config",
+                                          str(self.config_path)], cwd=str(self.config_path.parent),
+                                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                         creationflags=NO_WINDOW, **_own_group()))
         elif answer == "yes" and str(getattr(self.config, "form_filler", "claude")) != "claude":
             self._start_background(self._daily_yes, application_id, name=f"jobfilter-send-{application_id}")
         return {"answered": manifest["daily_answer"], "again": False}
@@ -3156,7 +3230,7 @@ class App:
         if path == "/api/daily-sent":
             return self.daily_sent(body)
         if path == "/api/daily-one":
-            return self.daily_one(str(body.get("id") or ""))
+            return self.daily_one(str(body.get("id") or ""), bool(body.get("signed_in")))
         if path == "/api/daily-anyway":
             return self.daily_anyway(str(body.get("id") or ""))
         if path == "/api/daily-send":
@@ -3550,11 +3624,14 @@ class App:
         if path == "/api/bye":
             self.bye_at = time.monotonic()
             return {"ok": True}
+        if path == "/api/stop-all":
+            return self.stop_all()
         if path == "/api/quit":
             # "Quit jobfilter" in the window, or a new start of the same folder (Track B, HQ 2026-12-12): the app stops
             # without Task Manager. Work in progress is cancelled as when the window closes.
-            if self.task.running:
-                raise ValueError(f"{self.task.name or 'A step'} is still running; stop it first, then quit.")
+            # Quit stops what is running first (Farzad, 2026-12-19: Quit refused while the search ran, and nothing
+            # could stop the search).
+            self.stop_all()
             self.quit_requested.set()
             return {"stopping": True}
         if path == "/api/status":

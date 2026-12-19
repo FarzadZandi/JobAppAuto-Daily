@@ -243,6 +243,10 @@ def _sort_claude_form(info: dict[str, Any], result: dict[str, Any]) -> tuple[str
     if stopped == "limit":
         return "next", "plan limit reached today"
     if result.get("skipped"):
+        if result.get("her_step"):
+            # Opened in its own window with letter and CV in the job's folder (Farzad, 2026-12-19).
+            return "for_her", (f"{result['her_step']}. The page is open in its own window; letter and CV are in the "
+                               f"folder of this job. After signing in, press Signed in, fill now")
         return "for_her", f"{result.get('why')}; the letter is ready"
     if stopped in FORM_HARD:
         return "for_her", f"the form needs {FORM_HARD[stopped]}; the letter is ready"
@@ -899,7 +903,11 @@ class Run:
                 extras.setdefault(application_id, {})["form_result"] = {"stopped_at": "error", "why": str(error)[:200]}
                 continue
             folder = _package_dirs(self.folder).get(application_id)
-            if (data.get("link_kind") == "job board" and "arbeitsagentur.de" in str(data.get("url") or "")
+            # She signed in on this job's page and pressed "Signed in, fill now": the form session runs this once,
+            # on that page in her signed-in Chrome, with no search on the employer's site (Farzad, 2026-12-19). The
+            # run still stops at consent, CAPTCHA and send.
+            signed_in = os.environ.get("JOBFILTER_SIGNED_IN") == application_id
+            if (not signed_in and data.get("link_kind") == "job board" and "arbeitsagentur.de" in str(data.get("url") or "")
                     and folder is not None and site_searches < SITE_SEARCHES_PER_RUN and mode == "fill"):
                 homepage = site_search_for(self.folder, folder, data.get("employer"))
                 if homepage:
@@ -909,7 +917,8 @@ class Run:
                     data = self.client.post("api/form-data", {"id": application_id})
                     data["find_on_site"] = {"homepage": homepage, "title": data.get("title")}
                     searching[application_id] = str(data.get("employer") or "")
-            if data.get("link_kind") == "job board" and "arbeitsagentur.de" in str(data.get("url") or ""):
+            if (not signed_in and data.get("link_kind") == "job board"
+                    and "arbeitsagentur.de" in str(data.get("url") or "")):
                 # No employer link and no e-mail in the package: the contact is behind the Arbeitsagentur CAPTCHA,
                 # so no Claude session is started for it (HQ 2026-12-13, no tokens).
                 result = {"stopped_at": "captcha", "why": "only an Arbeitsagentur link: CAPTCHA expected",
@@ -922,7 +931,7 @@ class Run:
                     write_json(folder / ("form_result.json" if mode == "fill" else "send_result.json"), result)
                 extras.setdefault(application_id, {})["form_result"] = result
                 continue
-            note = sitenotes.lookup(self.folder, data.get("url"))
+            note = None if signed_in else sitenotes.lookup(self.folder, data.get("url"))
             if note:
                 # What this site needs is known (out/site_notes.json): no form session for it (HQ 2026-12-13).
                 where = sitenotes.domain(data.get("url"))

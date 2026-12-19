@@ -337,6 +337,12 @@ def build(folder: Path, config, context: Mapping[str, Any] | None = None) -> dic
     documented = [fact.text for fact in approved if fact.level == "applied" and fact.source in {"cv", "ledger"}]
     # 2026-12-17: what her confirmed records carry is not invented, whatever the table's keyword match said.
     hers_applied = "\n".join(fact.text for fact in approved if fact.level == "applied")
+    # Her approved family CV is hers too (real run 2026-12-19: "Angebots- und Konditionsgestaltung" stands in her
+    # approved CV version and blocked three letters as invented).
+    # HQ, release 12: without the lines that list basic knowledge, so "Grundkenntnisse: SEO" in her CV never counts
+    # as applied SEO.
+    hers_applied += "\n" + "\n".join(item for item in _family_text(out).splitlines()
+                                      if not occurrence.BASIC.search(item))
     hers_basic = "\n".join(fact.text for fact in approved if fact.level != "applied")
     claimed = [f"CV: {line}" for line in occurrence.unsupported(requirements, cv_lines, documented_lines=documented,
                                                                her_text=hers_applied, basic_text=hers_basic)]

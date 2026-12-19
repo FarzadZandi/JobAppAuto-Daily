@@ -34,7 +34,13 @@ LEARN = re.compile(r"\b(lernen|lerne|einarbeiten|einzuarbeiten|vertiefen|aneigne
 # Release 7 blocker (Codex, 16 Dec): "einbringen" alone is no intention ("konnte ich meine SAP-Erfahrung einbringen" is a
 # claim). A wish is a sentence whose own intention verb governs "einbringen", with no past form in it; only then do its
 # later clauses ("..., die Aufbereitung von Daten ... einbringen") count as intention.
-WISH = re.compile(r"\b(?:m(?:ö|oe)chte|w(?:ü|ue)rde\s+(?:ich\s+)?gern\w*|werde|will)\b.*\b(?:einbringen|einzubringen)\b", re.I | re.S)
+WISH = re.compile(r"\b(?:m(?:ö|oe)chte|w(?:ü|ue)rde\s+(?:ich\s+)?gern\w*|werde|will)\b.*\b(?:einbringen|einzubringen)\b"
+                  # What she would do in the new job (real run 2026-12-19, five letters blocked): "Diese Erfahrung bringe
+                  # ich bei Ihrem Kunden gern in die Auftragserfassung ... ein", "übertrage ich gern auf Ihre Aufgaben:
+                  # Angebotskalkulation, Auftragsabwicklung ...", "gern einsetzen". The terms after the verb are the tasks
+                  # she wants to take on; a term before it ("Meine SAP-Erfahrung bringe ich ...") stays a claim.
+                  r"|\bbringe\s+ich\b.*\bgerne?\b.*\bein\b|\b(?:ü|ue)bertrage\s+ich\s+gerne?\s+auf\b.*"
+                  r"|\bgerne?\b.*\b(?:einbringen|einsetzen|einzusetzen|einzubringen|übertragen|uebertragen)\b", re.I | re.S)
 PAST = re.compile(r"\b(?:konnte\w*|habe|hat|hatte\w*|durfte\w*|eingebracht|war|wurde\w*)\b", re.I)
 TRANSFER = re.compile(r"\b(übertrag\w*|uebertrag\w*|vergleichbar\w*|ähnlich\w*|aehnlich\w*)\b", re.I)
 REQUIREMENT = re.compile(r"\b(bewerbe|Bewerbung|Stelle|Position|Sie suchen|suchen Sie|Ihre Anforderung\w*|"
@@ -181,7 +187,43 @@ def _speaks_of_herself(line: str) -> bool:
     applicant beyond the motive words: no "ich/mein/mir", and none of the words of experience, qualification, role,
     time or past action. Everything else is checked as a claim."""
     folded = _MOTIVE.sub(" ", fold(line))
-    return bool(_SELF.search(folded) or _CLAIM_SIGNS.search(folded))
+    if _SELF.search(folded):
+        return True
+    # The employer as the subject and nothing of her in it ("Als familiengeführtes Logistikunternehmen verbinden Sie
+    # Consulting mit operativer Logistik", real run 2026-12-19): "als", participles and auxiliaries describe the
+    # employer there; only the words of experience, qualification, role and time still make it a claim.
+    if re.search(r"(?:\bdass|\bwie|\bweil|\bwo|,)\s+Sie\b|\S\s+(?:Sie|Ihnen)\b", str(line)):
+        return bool(_STRONG_SIGNS.search(folded))
+    return bool(_CLAIM_SIGNS.search(folded))
+
+
+_STRONG_SIGNS = re.compile(
+    r"\bseit\b|\b(?:19|20)\d\d\b|\bjahr(?:e|en|elang)?\b|\b\w*jaehrig\w*|\berfahr\w*|\bpraxis\b|\bkenntnis\w*|\bwissen\b|"
+    r"\bexpert\w*|\bprofi\w*|\bspezialist\w*|\bfachkraft\b|\bfachfrau\b|\bfachmann\b|"
+    r"\bmaster\b|\bbachelor\b|\bdiplom\w*|\babschluss\w*|\bausbildung\b|\bausgebildet\w*|\bzertifi\w*|"
+    r"\bpromotion\b|\bleitung\b|\bleiter(?:in)?\b|\beigenverantwort\w*|"
+    r"\bmitbring\w*|\beingebracht\b|\bbeherrsch\w*|\bsicher im\b|\bfundiert\w*|\bversiert\w*|\broutin\w*|"
+    # HQ, release 12: "als" before a role ("Als SAP-Beraterin unterstütze Sie ...") is her title; "als" before an
+    # adjective and a company word ("Als familiengeführtes Logistikunternehmen ...") is not.
+    r"\bals\s+(?:[\w-]+\s+)?[\w-]*(?:er|erin|ent|entin|ist|istin|eur|eurin|or|orin|kraft|frau|mann|experte|expertin)\b")
+
+
+_EMPLOYER_LEAD = re.compile(r"(?is)^(?:dass|wie|weil)\s+((?:Sie|Ihr\w*)\b.*?),\s+(?:passt|spricht|reizt|überzeugt|ueberzeugt|"
+                            r"freut|gefällt|gefaellt|motiviert|begeistert|interessiert|ist|deckt)\b")
+
+
+def _term_in(row: Mapping[str, Any], text: str) -> bool:
+    """The term (or one of its forms in the row) stands in this piece of text."""
+    try:
+        if exact(str(row.get("term") or ""), text):
+            return True
+    except Exception:  # noqa: BLE001
+        pass
+    for form in [row.get("term"), *(row.get("synonyms") or []), *(row.get("forms") or [])]:
+        word = fold(form).strip()
+        if len(word) >= 4 and word[:max(4, len(word) - 2)] in fold(text):
+            return True
+    return False
 
 
 def classify(row: Mapping[str, Any], line: str, *, title: str = "") -> str:
@@ -208,6 +250,10 @@ def classify(row: Mapping[str, Any], line: str, *, title: str = "") -> str:
         wish = WISH.search(sentence)
         start = sentence.find(part)
         inside = bool(wish) and start >= wish.start() and start + len(part) <= wish.end()
+        if wish and not inside and 0 <= start < wish.start() and start + len(part) <= wish.end():
+            # The clause begins before the wish verb ("Diese Erfahrung bringe ich gern in die Auftragserfassung ... ein",
+            # 2026-12-19): only the term's own place counts; a term before the verb stays a claim.
+            inside = not _term_in(row, sentence[start:wish.start()])
         return "future_intention" if inside and not PAST.search(sentence) else kind
 
     kinds = [wished(_classify(row, clause, title=title), clause) for clause in clauses]
@@ -241,6 +287,14 @@ def _classify(row: Mapping[str, Any], line: str, *, title: str = "") -> str:
         return "requirement_or_title"   # a CV headline part that is the job title (ad typos and -in forms aside)
     if (_employers_own(term, line) or _motive(line)) and not _speaks_of_herself(line):
         return "requirement_or_title"   # the employer's own thing ("die globale Ausrichtung Ihres Einkaufs")
+    # A leading "Dass Ihr Kunde ... anbietet, passt zu meiner Erfahrung ..." (real run 2026-12-19): the term inside the
+    # employer's "dass"-clause is the employer's thing; the rest of the sentence is judged as before.
+    lead = _EMPLOYER_LEAD.match(str(line).strip())
+    # HQ, release 12: and the term does not come back after the employer's clause ("..., passt zu meiner SAP-Erfahrung").
+    if lead and _term_in({"term": term}, lead.group(1)) and not _SELF.search(fold(lead.group(1))) \
+            and not _STRONG_SIGNS.search(fold(lead.group(1))) \
+            and not _term_in({"term": term}, str(line).strip()[lead.end(1):]):
+        return "requirement_or_title"
     if row.get("may_claim_qualification") is False:
         if found_exact or (claims_subject and not actual) or (actual and TRANSFER.search(line)):
             return "unsupported_claim"
@@ -298,6 +352,21 @@ def in_her_records(row: Mapping[str, Any], line: str, her_text: str = "", basic_
         holding = [part for part in clauses if any(exact(name, part) for name in in_line)]
         if holding and all(BASIC.search(part) for part in holding):
             return True
+    if her_text and in_line:
+        # A compound whose two parts stand in her records ("Kundenanfragen" for her "Kundenbetreuung und
+        # Anfragenbearbeitung", real run 2026-12-19): not invented.
+        # HQ, release 12: both parts start a word, in the same line of her records ("Projektleitung" is not
+        # "Projektarbeit" plus "Begleitung").
+        her_lines = [fold(item) for item in str(her_text).splitlines() if item.strip()]
+        for name in in_line:
+            word = fold(name).strip()
+            if " " in word or len(word) < 10:
+                continue
+            for cut in range(4, len(word) - 3):
+                head, tail = word[:cut], word[cut:]
+                start = rf"(?<![^\W\d_]){re.escape(tail[:max(4, len(tail) - 2)])}"
+                if any(re.search(rf"(?<![^\W\d_]){re.escape(head)}", item) and re.search(start, item) for item in her_lines):
+                    return True
     if her_text and not in_line:
         words = _content_words(row.get("term"))
         folded = fold(her_text)

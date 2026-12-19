@@ -10,13 +10,16 @@ if [ ! -x "$venv/bin/python" ]; then
   echo '{"error": "Start jobfilter (Mac).command has not been run on this Mac yet"}'
   exit 2
 fi
+# The Mac stays awake while the run works: no sleep, no display off, no screen saver (Farzad, 2026-12-19).
+# caffeinate ends with the run; nothing in the settings changes.
+awake=""; [ -x /usr/bin/caffeinate ] && awake="/usr/bin/caffeinate -dimsu"
 # A double-click runs the daily run and keeps the window open; the scheduled task passes "auto" (a run only when one is due).
 if [ "$#" -eq 0 ]; then
   echo "The daily run is starting. It ends by itself, at most after 4 hours; the lists open in jobfilter and in Today.md."
-  "$venv/bin/python" -m jobfilter.daily run
+  $awake "$venv/bin/python" -m jobfilter.daily run
   echo
   echo "Done. Answer the READY jobs in the jobfilter window (Today: Yes, send / No / Later)."
   read -n 1 -s -r -p "Press any key to close this window."; echo
   exit 0
 fi
-exec "$venv/bin/python" -m jobfilter.daily "$@"
+exec $awake "$venv/bin/python" -m jobfilter.daily "$@"

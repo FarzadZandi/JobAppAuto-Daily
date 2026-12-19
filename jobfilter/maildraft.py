@@ -157,6 +157,12 @@ def build_draft(
         body = letter_body.rstrip() + "\n"   # the ad asks for the letter as the e-mail's text
     # No folded header lines: a subject folded onto its own line showed as empty in a mail program (HQ 13 Dec night).
     message = EmailMessage(policy=SMTP.clone(max_line_length=998))
+    sender = str(profile.get("email") or "").strip()
+    if sender:
+        # Her address as the sender (2026-12-19: Apple Mail showed "No Sender"; with it, Message > Send Again opens the
+        # draft from her account with every attachment).
+        name = " ".join(part for part in (str(profile.get("first_name") or ""), str(profile.get("last_name") or "")) if part)
+        message["From"] = f"{name} <{sender}>" if name else sender
     message["To"] = address
     message["Subject"] = subject
     message["X-Unsent"] = "1"  # Outlook: open as a new message, ready to send

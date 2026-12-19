@@ -62,7 +62,7 @@ dialog.wide { max-width:1180px; }
 </head>
 <body>
 <main>
-<h1>jobfilter <button id="quit-app" class="ghost" style="float:right;font-size:.5em" title="Stop the jobfilter app on this computer">Quit jobfilter</button></h1>
+<h1>jobfilter <button id="quit-app" class="ghost" style="float:right;font-size:.5em" title="Stop the jobfilter app on this computer">Quit jobfilter</button><button id="stop-all" class="ghost" style="float:right;font-size:.5em;margin-right:.5em" title="Stop the search, the letters and every form run now. Finished applications stay.">Stop all runs</button></h1>
 <p class="sub">One run from job search to filled application forms. You only check and submit.</p>
 <div id="extension-health" class="note error"></div>
 <div id="notices"></div>
@@ -392,9 +392,16 @@ function chanceText(c) {
 function renderQueue() {
   const table = $("queue");
   table.replaceChildren();
-  const rows = state.packages.filter((p) => p.status !== "submitted");
+  // Tidy list (Farzad, 2026-12-19: the list was too crowded): only the jobs that need her now stay here, the ones
+  // with a letter or a filled form. Sent and skipped ones leave the list; prepared jobs without a letter wait in a
+  // folded list for a later run.
+  const done = (p) => ["submitted", "skipped", "expired"].includes(p.status);
+  const later = (p) => !done(p) && p.status === "needs_hook" && p.needs_claude && !p.letter_writing && !p.form_waiting;
+  const rows = state.packages.filter((p) => !done(p) && !later(p));
+  const waiting = state.packages.filter(later);
   const sent = state.packages.filter((p) => p.status === "submitted").length;
-  if (!rows.length) table.append(el("tr", {}, el("td", { className: "hint", textContent: "No finished package yet. Start a run in step 1." })));
+  const skipped = state.packages.filter((p) => ["skipped", "expired"].includes(p.status)).length;
+  if (!rows.length) table.append(el("tr", {}, el("td", { className: "hint", textContent: "Nothing waits for you now. The next run brings new applications." })));
   for (const p of rows) {
     const [text, cls] = LABEL[p.status] || [p.status, "muted"];
     const cvNote = !p.cv_tailored ? "" : p.cv_changes ? ` · CV adapted (${p.cv_changes} change${p.cv_changes === 1 ? "" : "s"}${p.cv_approved ? ", approved" : ""})` : " · CV: nothing to adapt";
@@ -502,7 +509,23 @@ function renderQueue() {
     if (p.status !== "submitted") { const skip = el("button", { textContent: "Skip" }); skip.onclick = () => { if (confirm(`Skip "${p.title}"?`)) setStatus(p.id, "skipped"); }; actions.append(skip); }
     table.append(el("tr", {}, title, el("td", {}, el("span", { className: `tag ${cls}`, textContent: text })), actions));
   }
-  if (sent) table.append(el("tr", {}, el("td", { className: "hint", colSpan: 3, textContent: `${sent} application(s) submitted.` })));
+  const foot = [];
+  if (sent) foot.push(`${sent} sent`);
+  if (skipped) foot.push(`${skipped} skipped`);
+  if (foot.length) table.append(el("tr", {}, el("td", { className: "hint", colSpan: 3, textContent: `Done: ${foot.join(", ")} (they are in the tracker).` })));
+  if (waiting.length) {
+    const list = el("details", {}, el("summary", { textContent: `${waiting.length} more job(s) wait for a later run (no letter yet)` }));
+    for (const p of waiting) {
+      const line = el("div", { className: "hint" }, el("span", { textContent: `${p.employer}: ${p.title} ` }));
+      const now = el("button", { textContent: "Write and fill now" });
+      now.onclick = async () => { try { await api("/api/daily-one", { id: p.id }); now.disabled = true; now.textContent = "Started"; } catch (e) { alert(e.message); } };
+      const skip = el("button", { textContent: "Skip" });
+      skip.onclick = () => { if (confirm(`Skip "${p.title}"?`)) setStatus(p.id, "skipped"); };
+      line.append(now, skip);
+      list.append(line);
+    }
+    table.append(el("tr", {}, el("td", { colSpan: 3 }, list)));
+  }
 }
 
 function renderManual() {
@@ -1344,6 +1367,15 @@ function renderToday(summary) {
         const b = el("button", { textContent: "Open form" });
         b.onclick = async () => { try { await api("/api/open", { id: item.id }); } catch (e) { alert(e.message); } refresh(); };
         line.append(b);
+        // A page that needs her sign-in (an account, the Arbeitsagentur): she signs in in that window, then Claude fills
+        // the form once there (Farzad, 2026-12-19). Nothing is sent.
+        const signed = el("button", { textContent: "Signed in, fill now",
+          title: "Press after you signed in on the job's page. Claude fills the form there; it stops before consent, CAPTCHA and send." });
+        signed.onclick = async () => {
+          try { await api("/api/daily-one", { id: item.id, signed_in: true }); signed.disabled = true; signed.textContent = "Filling in Chrome"; }
+          catch (e) { alert(e.message); }
+        };
+        line.append(signed);
         if (/later/.test(item.why || "")) { answer("yes", "Yes, send"); answer("no", "No"); }
       }
       if (key === "next") {
@@ -1798,8 +1830,15 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden) refr
 const ping = () => api("/api/ping", {}).catch(() => {});
 ping(); setInterval(ping, 20000); setInterval(refresh, 30000);
 // Quit without Task Manager (Track B, HQ 2026-12-12). "Start jobfilter" starts it again.
+// The stop switch (Farzad, 2026-12-19): ends the running search or prepare step and every run the app started.
+$("stop-all").onclick = async () => {
+  if (!confirm("Stop everything that runs now (search, letters, forms)? Finished applications stay.")) return;
+  try { const r = await api("/api/stop-all", {}); alert(r.stopped && r.stopped.length ? `Stopped: ${r.stopped.join(", ")}` : "Nothing was running."); }
+  catch (e) { alert(e.message); }
+  refresh();
+};
 $("quit-app").onclick = async () => {
-  if (!confirm("Stop jobfilter? Work in progress is stopped. Start it again with the Start jobfilter file.")) return;
+  if (!confirm("Quit jobfilter? Everything that runs is stopped first. Start it again with the Start jobfilter file.")) return;
   try { await api("/api/quit", {}); } catch (e) { alert(e.message); return; }
   document.querySelector("main").replaceChildren(el("h1", { textContent: "jobfilter has stopped" }),
     el("p", { textContent: "You can close this window. To start again, double-click Start jobfilter in the folder." }));
